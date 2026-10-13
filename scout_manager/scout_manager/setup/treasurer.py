@@ -1,9 +1,6 @@
 import json
-import os
 
 import frappe
-from frappe.modules.export_file import strip_default_fields
-from frappe.modules.utils import create_directory_on_app_path
 
 from scout_manager.scout_manager.config.names import (
 	ARGENT_DISPONIBLE_BLOCK,
@@ -500,16 +497,16 @@ def sync_scout_treasurer_sidebar():
 	workspace = frappe.get_doc("Workspace", WORKSPACE)
 	items = _build_sidebar_items(workspace)
 
-	if not frappe.db.exists("Workspace Sidebar", SIDEBAR):
+	if not frappe.db.exists("Sidebar", SIDEBAR):
 		return
 
-	sidebar = frappe.get_doc("Workspace Sidebar", SIDEBAR)
+	sidebar = frappe.get_doc("Sidebar", SIDEBAR)
 	sidebar.items = []
 	for item in items:
 		sidebar.append("items", item)
 	sidebar.flags.ignore_links = True
+	# Sidebar.on_update writes the standard fixture to scout_manager/sidebar in developer mode.
 	sidebar.save(ignore_permissions=True)
-	_export_sidebar(sidebar)
 
 
 def _build_sidebar_items(workspace):
@@ -598,17 +595,6 @@ def _sidebar_item_for_shortcut(shortcut):
 		item["link_to"] = shortcut.link_to
 
 	return item
-
-
-def _export_sidebar(sidebar):
-	if not frappe.conf.developer_mode:
-		return
-
-	folder_path = create_directory_on_app_path("workspace_sidebar", sidebar.app or "scout_manager")
-	file_path = os.path.join(folder_path, f"{frappe.scrub(sidebar.title)}.json")
-	doc_export = strip_default_fields(sidebar, sidebar.as_dict(no_nulls=True, no_private_properties=True))
-	with open(file_path, "w+", encoding="utf-8") as doc_file:
-		doc_file.write(frappe.as_json(doc_export) + "\n")
 
 
 def set_default_workspace_for_role():

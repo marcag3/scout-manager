@@ -28,7 +28,7 @@ def remove_site_owned_duplicates():
 			removed.append(f"Report/{report_name}")
 
 	for asset_name in APP_WORKSPACES:
-		for doctype in ("Workspace", "Workspace Sidebar", "Dashboard", "Desktop Icon"):
+		for doctype in ("Workspace", "Sidebar", "Workspace Sidebar", "Dashboard", "Desktop Icon"):
 			if _remove_app_asset(doctype, asset_name):
 				removed.append(f"{doctype}/{asset_name}")
 
