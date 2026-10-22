@@ -1,3 +1,5 @@
+import re
+
 import frappe
 
 from scout_manager.scout_manager.config.names import COST_CENTER_DISPLAY_ORDER_FIELD
@@ -15,10 +17,19 @@ def get_unit_cost_centers(company):
 		{
 			"name": row.name,
 			"cost_center_name": row.cost_center_name,
-			"fieldname": frappe.scrub(row.cost_center_name),
+			"fieldname": _safe_fieldname(row.cost_center_name),
 		}
 		for row in rows
 	]
+
+
+def _safe_fieldname(label):
+	"""Column alias for a cost center label.
+
+	The value is interpolated between backticks in the pivot reports' SQL, and cost
+	center names are free text, so keep only identifier characters.
+	"""
+	return re.sub(r"\W", "_", frappe.scrub(label))
 
 
 def sort_by_unit_order(rows, units, cost_center_key="cost_center", name_key="cost_center_name"):

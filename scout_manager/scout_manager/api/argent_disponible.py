@@ -8,12 +8,14 @@ from scout_manager.scout_manager.report.available_funds_per_unit.available_funds
 	AMOUNT_FIELDS,
 )
 from scout_manager.scout_manager.utils.cost_centers import get_unit_cost_centers, sort_by_unit_order
+from scout_manager.scout_manager.utils.permissions import require_company_access
 
 
 @frappe.whitelist()
 def get_argent_disponible_by_unit(company=None, to_date=None):
 	"""Return disponible par unité rows for the workspace widget."""
 	company = company or erpnext.get_default_company()
+	require_company_access(company)
 	to_date = getdate(to_date or today())
 
 	data = run(REPORT_ARGENT_DISPONIBLE, filters={"company": company, "to_date": to_date})

@@ -10,6 +10,7 @@ from scout_manager.scout_manager.config.troop import (
 	RECEIVABLE_ACCOUNT_TYPES,
 )
 from scout_manager.scout_manager.utils.cost_centers import get_unit_cost_centers, sort_by_unit_order
+from scout_manager.scout_manager.utils.permissions import require_company_access
 
 AMOUNT_FIELDS = ("banque", "caisse", "ar", "passif", "disponible", "disponible_ar")
 
@@ -17,6 +18,7 @@ AMOUNT_FIELDS = ("banque", "caisse", "ar", "passif", "disponible", "disponible_a
 def execute(filters=None):
 	filters = filters or {}
 	company = filters.get("company") or erpnext.get_default_company()
+	require_company_access(company)
 	to_date = filters.get("to_date")
 
 	units = get_unit_cost_centers(company)

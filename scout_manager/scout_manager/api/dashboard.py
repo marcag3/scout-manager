@@ -2,7 +2,7 @@ import erpnext
 import frappe
 from frappe.utils import flt, today
 
-from scout_manager.scout_manager.utils.permissions import require_gl_entry_read
+from scout_manager.scout_manager.utils.permissions import require_company_access, require_gl_entry_read
 
 CASH_ACCOUNT_TYPES = ("Bank", "Cash")
 
@@ -23,6 +23,7 @@ def get_cash_balance(filters=None):
 	if isinstance(filters, list):
 		filters = {f[1]: f[3] for f in filters if len(f) > 3}
 	company = filters.get("company") or erpnext.get_default_company()
+	require_company_access(company)
 
 	accounts = get_cash_accounts(company)
 	balance = 0

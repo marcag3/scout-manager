@@ -3,6 +3,7 @@ import frappe
 from frappe import _
 from scout_manager.scout_manager.utils.cost_centers import get_unit_cost_centers
 from scout_manager.scout_manager.utils.report_columns import build_pivot_columns, build_pivot_selects
+from scout_manager.scout_manager.utils.permissions import require_company_access
 
 PROFIT_ROOT_TYPES = ("Income", "Expense")
 VALUE_EXPR = (
@@ -13,6 +14,7 @@ VALUE_EXPR = (
 def execute(filters=None):
 	filters = filters or {}
 	company = filters.get("company") or erpnext.get_default_company()
+	require_company_access(company)
 	fiscal_year = filters.get("fiscal_year")
 
 	units = get_unit_cost_centers(company)

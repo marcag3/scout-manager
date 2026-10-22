@@ -29,4 +29,6 @@ def get_cost_center_for_party(party_type, party):
 
 @frappe.whitelist()
 def resolve_cost_center(party_type, party):
+	if party_type in PARTY_GROUP_MAP and party:
+		frappe.has_permission(party_type, "read", doc=party, throw=True)
 	return get_cost_center_for_party(party_type, party)

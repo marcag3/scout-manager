@@ -3,6 +3,7 @@ import frappe
 from frappe import _
 from scout_manager.scout_manager.utils.cost_centers import get_unit_cost_centers
 from scout_manager.scout_manager.utils.report_columns import build_pivot_columns, build_pivot_selects
+from scout_manager.scout_manager.utils.permissions import require_company_access
 
 BALANCE_SHEET_ROOT_TYPES = ("Asset", "Liability", "Equity")
 VALUE_EXPR = "gle.debit - gle.credit"
@@ -11,6 +12,7 @@ VALUE_EXPR = "gle.debit - gle.credit"
 def execute(filters=None):
 	filters = filters or {}
 	company = filters.get("company") or erpnext.get_default_company()
+	require_company_access(company)
 	to_date = filters.get("to_date")
 
 	units = get_unit_cost_centers(company)

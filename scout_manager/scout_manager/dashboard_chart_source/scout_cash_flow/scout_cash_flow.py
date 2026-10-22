@@ -4,7 +4,7 @@ from frappe.utils import add_months, formatdate, get_first_day, get_last_day, ge
 from frappe.utils.dashboard import cache_source
 
 from scout_manager.scout_manager.api.dashboard import get_cash_accounts
-from scout_manager.scout_manager.utils.permissions import require_gl_entry_read
+from scout_manager.scout_manager.utils.permissions import require_company_access, require_gl_entry_read
 
 MONTHS = 12
 
@@ -29,6 +29,7 @@ def get(
 	require_gl_entry_read()
 	filters = frappe.parse_json(filters) or {}
 	company = filters.get("company") or erpnext.get_default_company()
+	require_company_access(company)
 
 	end = get_last_day(today())
 	start = get_first_day(add_months(end, -(MONTHS - 1)))
