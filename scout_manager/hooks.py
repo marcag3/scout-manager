@@ -195,6 +195,9 @@ doctype_js = {
 # Hook on document methods and events
 
 doc_events = {
+	"Communication": {
+		"on_update": "scout_manager.scout_manager.invoice_intake.processor.on_communication_update",
+	},
 	"Journal Entry": {
 		"before_validate": "scout_manager.scout_manager.accounting.journal_entry.sync_bank_entry_dimensions",
 	},
@@ -325,3 +328,8 @@ doc_events = {
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
 
+scheduler_events = {
+	"daily": [
+		"scout_manager.scout_manager.invoice_intake.processor.expire_stale_requests",
+	],
+}

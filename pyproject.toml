@@ -9,6 +9,8 @@ readme = "README.md"
 dynamic = ["version"]
 dependencies = [
     # "frappe~=16.0.0" # Installed and managed by bench.
+    "anthropic>=2.14,<3",
+    "mistralai>=3.9,<4",
 ]
 
 [build-system]

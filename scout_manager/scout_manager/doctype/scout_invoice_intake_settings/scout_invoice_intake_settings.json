@@ -1,0 +1,102 @@
+{
+ "actions": [],
+ "creation": "2026-11-28 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "email_account",
+  "default_company",
+  "expense_item",
+  "column_break_settings",
+  "provider",
+  "model",
+  "max_follow_ups",
+  "max_file_size_mb"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "0",
+   "description": "Process incoming invoice emails."
+  },
+  {
+   "fieldname": "email_account",
+   "fieldtype": "Link",
+   "label": "Email Account",
+   "options": "Email Account",
+   "description": "Dedicated mailbox, with Append To set to Scout Invoice Intake. Replies to senders go out from it."
+  },
+  {
+   "fieldname": "default_company",
+   "fieldtype": "Link",
+   "label": "Default Company",
+   "options": "Company"
+  },
+  {
+   "fieldname": "expense_item",
+   "fieldtype": "Link",
+   "label": "Expense Item",
+   "options": "Item",
+   "description": "Non-stock item used for the single line of each draft Purchase Invoice."
+  },
+  {
+   "fieldname": "column_break_settings",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "provider",
+   "fieldtype": "Select",
+   "label": "Provider",
+   "options": "Claude\nMistral",
+   "default": "Claude",
+   "reqd": 1,
+   "description": "Claude reads with anthropic_api_key, Mistral with mistral_api_key, both in site_config.json."
+  },
+  {
+   "fieldname": "model",
+   "fieldtype": "Data",
+   "label": "Model",
+   "description": "Leave empty for the provider default (claude-opus-5-5 or mistral-small-latest)."
+  },
+  {
+   "fieldname": "max_follow_ups",
+   "fieldtype": "Int",
+   "label": "Max Follow-ups",
+   "default": "2"
+  },
+  {
+   "fieldname": "max_file_size_mb",
+   "fieldtype": "Int",
+   "label": "Max Attachment Size (MB)",
+   "default": "10"
+  }
+ ],
+ "links": [],
+ "modified": "2026-11-28 14:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Scout Manager",
+ "name": "Scout Invoice Intake Settings",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "issingle": 1,
+ "permissions": [
+  {
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "role": "System Manager"
+  },
+  {
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "role": "Accounts Manager"
+  }
+ ]
+}
