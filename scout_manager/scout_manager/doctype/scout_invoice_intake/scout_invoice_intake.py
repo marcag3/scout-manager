@@ -53,8 +53,14 @@ class ScoutInvoiceIntake(Document):
 
 		self.check_permission("write")
 		frappe.has_permission("Purchase Invoice", "create", throw=True)
-		if self.purchase_invoice:
-			frappe.throw(_("Purchase Invoice {0} already exists").format(self.purchase_invoice))
+		# Lock the row: a background run may be reading the same intake right now.
+		locked = frappe.db.get_value(
+			self.doctype, self.name, ["purchase_invoice", "status"], as_dict=True, for_update=True
+		)
+		if locked.purchase_invoice:
+			frappe.throw(_("Purchase Invoice {0} already exists").format(locked.purchase_invoice))
+		if locked.status == "Rejected":
+			frappe.throw(_("This email came from an unknown sender. Add the sender first, then reprocess."))
 
 		self.purchase_invoice = create_purchase_invoice(self, get_settings())
 		self.status = "Created"
@@ -68,11 +74,6 @@ class ScoutInvoiceIntake(Document):
 		self.check_permission("write")
 		if self.purchase_invoice:
 			frappe.throw(_("Purchase Invoice {0} already exists").format(self.purchase_invoice))
-		frappe.enqueue(
-			"scout_manager.scout_manager.invoice_intake.processor.process_intake",
-			queue="default",
-			job_id=f"scout-invoice-intake::{self.name}",
-			deduplicate=True,
-			intake=self.name,
-			force=True,
-		)
+		from scout_manager.scout_manager.invoice_intake.processor import enqueue_processing
+
+		enqueue_processing(self.name, job_key="reprocess", force=True)

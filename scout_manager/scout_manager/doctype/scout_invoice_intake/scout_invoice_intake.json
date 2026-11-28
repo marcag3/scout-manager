@@ -252,6 +252,7 @@
  "naming_rule": "Expression",
  "email_append_to": 1,
  "sender_field": "sender",
+ "subject_field": "subject",
  "title_field": "subject",
  "show_title_field_in_link": 0,
  "permissions": [

@@ -3,13 +3,17 @@
 import frappe
 from frappe.utils import escape_html, fmt_money
 
-from scout_manager.scout_manager.config.names import DOCTYPE_INVOICE_INTAKE, ROLE_SCOUT_TREASURER
+from scout_manager.scout_manager.config.names import (
+	DOCTYPE_INVOICE_INTAKE,
+	DOCTYPE_INVOICE_SENDER,
+	ROLE_SCOUT_TREASURER,
+)
 
 TREASURER_ROLES = (ROLE_SCOUT_TREASURER, "Accounts Manager")
 
 
 def _first_name(intake):
-	full_name = frappe.db.get_value("Scout Invoice Sender", intake.submitted_by, "full_name") or ""
+	full_name = frappe.db.get_value(DOCTYPE_INVOICE_SENDER, intake.submitted_by, "full_name") or ""
 	return full_name.split(" ")[0] if full_name else ""
 
 
