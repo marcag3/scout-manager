@@ -55,6 +55,16 @@ DOCTYPE_ICONS = {
 # DocType -> permission level for the Scout Treasurer role.
 # Transactional docs need submit; setup masters need write; audit views are read-only.
 DOCTYPE_PERMISSIONS = {
+	"Scout Invoice Intake": {
+		"read": 1,
+		"write": 1,
+		"create": 1,
+		"export": 1,
+		"print": 1,
+		"email": 1,
+		"report": 1,
+	},
+	"Scout Invoice Sender": {"read": 1, "write": 1, "create": 1, "delete": 1, "export": 1, "report": 1},
 	"Customer": {"read": 1, "write": 1, "create": 1, "export": 1, "print": 1, "email": 1, "report": 1},
 	"Contact": {"read": 1, "write": 1, "create": 1, "export": 1, "print": 1, "email": 1, "report": 1},
 	"Address": {"read": 1, "write": 1, "create": 1, "export": 1, "print": 1, "email": 1, "report": 1},

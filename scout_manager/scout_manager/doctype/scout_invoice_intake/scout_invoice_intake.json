@@ -1,0 +1,295 @@
+{
+ "actions": [],
+ "creation": "2026-11-28 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "status",
+  "sender",
+  "subject",
+  "submitted_by",
+  "column_break_status",
+  "company",
+  "purchase_invoice",
+  "follow_up_count",
+  "last_processed_communication",
+  "review_section",
+  "review_reason",
+  "missing_fields",
+  "error",
+  "invoice_section",
+  "supplier",
+  "supplier_name_raw",
+  "supplier_tax_id_raw",
+  "bill_no",
+  "bill_date",
+  "column_break_invoice",
+  "currency",
+  "grand_total",
+  "gst_amount",
+  "qst_amount",
+  "context_section",
+  "project",
+  "project_to_create",
+  "column_break_context",
+  "cost_center",
+  "description",
+  "extraction_section",
+  "extracted_json"
+ ],
+ "fields": [
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Received\nAwaiting Info\nNeeds Review\nCreated\nRejected\nError",
+   "default": "Received",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "sender",
+   "fieldtype": "Data",
+   "label": "Sender",
+   "options": "Email",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "subject",
+   "fieldtype": "Data",
+   "label": "Subject",
+   "read_only": 1
+  },
+  {
+   "fieldname": "submitted_by",
+   "fieldtype": "Link",
+   "label": "Submitted By",
+   "options": "Scout Invoice Sender",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company"
+  },
+  {
+   "fieldname": "purchase_invoice",
+   "fieldtype": "Link",
+   "label": "Purchase Invoice",
+   "options": "Purchase Invoice",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "follow_up_count",
+   "fieldtype": "Int",
+   "label": "Follow-up Count",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_processed_communication",
+   "fieldtype": "Link",
+   "label": "Last Processed Communication",
+   "options": "Communication",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "review_section",
+   "fieldtype": "Section Break",
+   "label": "Review",
+   "depends_on": "eval:doc.review_reason || doc.missing_fields || doc.error"
+  },
+  {
+   "fieldname": "review_reason",
+   "fieldtype": "Small Text",
+   "label": "Review Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "missing_fields",
+   "fieldtype": "Small Text",
+   "label": "Missing Fields",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Small Text",
+   "label": "Error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoice_section",
+   "fieldtype": "Section Break",
+   "label": "Invoice"
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "supplier_name_raw",
+   "fieldtype": "Data",
+   "label": "Supplier Name (as read)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "supplier_tax_id_raw",
+   "fieldtype": "Data",
+   "label": "Supplier Tax ID (as read)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bill_no",
+   "fieldtype": "Data",
+   "label": "Supplier Invoice No"
+  },
+  {
+   "fieldname": "bill_date",
+   "fieldtype": "Date",
+   "label": "Supplier Invoice Date"
+  },
+  {
+   "fieldname": "column_break_invoice",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency"
+  },
+  {
+   "fieldname": "grand_total",
+   "fieldtype": "Currency",
+   "label": "Grand Total (taxes included)",
+   "options": "currency",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "gst_amount",
+   "fieldtype": "Currency",
+   "label": "GST Amount",
+   "options": "currency"
+  },
+  {
+   "fieldname": "qst_amount",
+   "fieldtype": "Currency",
+   "label": "QST Amount",
+   "options": "currency"
+  },
+  {
+   "fieldname": "context_section",
+   "fieldtype": "Section Break",
+   "label": "Context"
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "options": "Project"
+  },
+  {
+   "fieldname": "project_to_create",
+   "fieldtype": "Data",
+   "label": "Project to Create",
+   "read_only": 1,
+   "depends_on": "eval:!doc.project && doc.project_to_create",
+   "description": "Named by the sender but not in ERPNext yet. Create it, then set Project."
+  },
+  {
+   "fieldname": "column_break_context",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "cost_center",
+   "fieldtype": "Link",
+   "label": "Cost Center",
+   "options": "Cost Center"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description"
+  },
+  {
+   "fieldname": "extraction_section",
+   "fieldtype": "Section Break",
+   "label": "Extraction",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "extracted_json",
+   "fieldtype": "Code",
+   "label": "Extracted JSON",
+   "options": "JSON",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-11-28 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Scout Manager",
+ "name": "Scout Invoice Intake",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "autoname": "format:FACT-IN-{YYYY}-{#####}",
+ "naming_rule": "Expression",
+ "email_append_to": 1,
+ "sender_field": "sender",
+ "title_field": "subject",
+ "show_title_field_in_link": 0,
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "role": "System Manager",
+   "create": 1,
+   "write": 1,
+   "delete": 1,
+   "share": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "role": "Accounts Manager",
+   "create": 1,
+   "write": 1,
+   "delete": 1,
+   "share": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "role": "Accounts User",
+   "create": 1,
+   "write": 1,
+   "delete": 1,
+   "share": 1
+  }
+ ]
+}

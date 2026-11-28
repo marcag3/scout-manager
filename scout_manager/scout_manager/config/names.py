@@ -116,3 +116,11 @@ FRENCH_ASSET_RENAMES = (
 	("Custom HTML Block", "Argent disponible", ARGENT_DISPONIBLE_BLOCK),
 	("Dashboard Chart", "Argent disponible par unité", REPORT_ARGENT_DISPONIBLE),
 )
+
+# Invoice intake by email (docs/design/invoice-intake.md).
+DOCTYPE_INVOICE_INTAKE = "Scout Invoice Intake"
+DOCTYPE_INVOICE_SENDER = "Scout Invoice Sender"
+DOCTYPE_INVOICE_INTAKE_SETTINGS = "Scout Invoice Intake Settings"
+# site_config.json keys holding the API keys; never stored in the database or the repo.
+INVOICE_INTAKE_API_KEY_CONFIG = "anthropic_api_key"
+INVOICE_INTAKE_MISTRAL_KEY_CONFIG = "mistral_api_key"
