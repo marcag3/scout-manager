@@ -7,12 +7,12 @@ from frappe.utils import getdate
 
 from scout_manager.scout_manager.bank_reconciliation.bank_account_matcher import suggest_bank_account
 from scout_manager.scout_manager.bank_reconciliation.csv_importer import parse_csv
-from scout_manager.scout_manager.bank_reconciliation.file_reader import read_import_file_bytes
-from scout_manager.scout_manager.bank_reconciliation.duplicate_detector import deduplicate_transactions
 from scout_manager.scout_manager.bank_reconciliation.default_configs import (
 	get_default_import_config,
 	resolve_import_config_name,
 )
+from scout_manager.scout_manager.bank_reconciliation.duplicate_detector import deduplicate_transactions
+from scout_manager.scout_manager.bank_reconciliation.file_reader import read_import_file_bytes
 from scout_manager.scout_manager.bank_reconciliation.import_config import ImportConfig
 
 
@@ -45,7 +45,9 @@ class ScoutBankImport(Document):
 		self.import_config = resolve_import_config_name(self.import_config)
 		self._validate_permissions()
 		if not self.import_config:
-			frappe.throw(_("No default import config found. Create a Bank Import Config and mark one as default."))
+			frappe.throw(
+				_("No default import config found. Create a Bank Import Config and mark one as default.")
+			)
 
 	def _validate_permissions(self):
 		required = {
@@ -142,7 +144,9 @@ class ScoutBankImport(Document):
 				failed.append(row)
 
 		if parsed.statement_to_date and parsed.closing_balance is not None:
-			from erpnext.accounts.doctype.bank_account.bank_account import set_closing_balance_as_per_statement
+			from erpnext.accounts.doctype.bank_account.bank_account import (
+				set_closing_balance_as_per_statement,
+			)
 
 			set_closing_balance_as_per_statement(
 				bank_account,
@@ -151,7 +155,9 @@ class ScoutBankImport(Document):
 			)
 
 		if created:
-			from erpnext.accounts.doctype.bank_transaction_rule.bank_transaction_rule import run_rule_evaluation
+			from erpnext.accounts.doctype.bank_transaction_rule.bank_transaction_rule import (
+				run_rule_evaluation,
+			)
 
 			run_rule_evaluation()
 

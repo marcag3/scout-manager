@@ -4,6 +4,8 @@ APP_MODULE = "Scout Manager"
 APP_NAME = "scout_manager"
 
 WORKSPACE_SCOUT_TREASURER = "Scout Treasurer"
+# A sidebar named after its module is the one that answers for the module (Frappe 16.5 navigation).
+SIDEBAR_SCOUT_MANAGER = APP_MODULE
 ROLE_SCOUT_TREASURER = "Scout Treasurer"
 
 REPORT_ARGENT_DISPONIBLE = "Available Funds per Unit"
