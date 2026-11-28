@@ -83,9 +83,7 @@ def match_bank_account_by_name(account_name: str | None, fallback: str | None = 
 
 	accounts = _company_bank_accounts(fields=["name", "account_name"])
 	exact = [
-		row.name
-		for row in accounts
-		if row.account_name and row.account_name.strip().casefold() == normalized
+		row.name for row in accounts if row.account_name and row.account_name.strip().casefold() == normalized
 	]
 	if len(exact) == 1:
 		return exact[0]

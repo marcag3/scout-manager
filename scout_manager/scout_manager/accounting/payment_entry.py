@@ -8,9 +8,7 @@ DIMENSIONS = ("cost_center", "project")
 def inherit_dimensions_from_references(doc, method=None):
 	"""Set Payment Entry dimensions from referenced invoices; block mixed values."""
 	refs = [
-		r
-		for r in doc.get("references") or []
-		if r.reference_doctype in INVOICE_DOCTYPES and r.reference_name
+		r for r in doc.get("references") or [] if r.reference_doctype in INVOICE_DOCTYPES and r.reference_name
 	]
 	if not refs:
 		return
@@ -32,9 +30,7 @@ def inherit_dimensions_from_references(doc, method=None):
 	for dim in DIMENSIONS:
 		unique = values[dim]
 		if len(unique) > 1:
-			display = ", ".join(
-				v or _("(empty)") for v in sorted(unique, key=lambda x: x or "")
-			)
+			display = ", ".join(v or _("(empty)") for v in sorted(unique, key=lambda x: x or ""))
 			frappe.throw(
 				_("Selected invoices have different {0}: {1}. Record one payment per {0}.").format(
 					_(frappe.unscrub(dim)), display

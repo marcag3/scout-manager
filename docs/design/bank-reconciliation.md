@@ -550,17 +550,17 @@ Backend orchestration (single whitelisted method):
 ```python
 @frappe.whitelist()
 def reconcile_bank_transaction(bank_transaction, allocations, overrides=None):
-    """
-    allocations: [{invoice_type, invoice, allocated_amount}, ...]
+	"""
+	allocations: [{invoice_type, invoice, allocated_amount}, ...]
 
-    1. Validate allocated total vs bank transaction amount
-    2. Group allocations by (party_type, party) inferred from each invoice
-    3. For each group: build + submit Payment Entry (dimensions from invoices)
-    4. Link all Payment Entries to Bank Transaction
-    5. Mark Bank Transaction Reconciled
-    6. Learn / reinforce Bank Transaction Rules from description + confirmed allocations (§6.7, F9)
-    7. Return payment names + status
-    """
+	1. Validate allocated total vs bank transaction amount
+	2. Group allocations by (party_type, party) inferred from each invoice
+	3. For each group: build + submit Payment Entry (dimensions from invoices)
+	4. Link all Payment Entries to Bank Transaction
+	5. Mark Bank Transaction Reconciled
+	6. Learn / reinforce Bank Transaction Rules from description + confirmed allocations (§6.7, F9)
+	7. Return payment names + status
+	"""
 ```
 
 
@@ -586,12 +586,12 @@ After a successful reconcile, `rule_learner.learn_from_reconciliation()` runs au
 
 ```python
 def learn_from_reconciliation(bank_transaction, allocation_groups):
-    """
-    allocation_groups: [{party_type, party, invoices, allocated_amount}, ...]
+	"""
+	allocation_groups: [{party_type, party, invoices, allocated_amount}, ...]
 
-    For each group with a learnable extracted name from bank_transaction.description:
-      - upsert Bank Transaction Rule (create, reinforce priority, or log conflict)
-    """
+	For each group with a learnable extracted name from bank_transaction.description:
+	  - upsert Bank Transaction Rule (create, reinforce priority, or log conflict)
+	"""
 ```
 
 
@@ -763,12 +763,11 @@ No overrides of ERPNext's stock Bank Reconciliation Tool or its whitelisted meth
 # (leave available elsewhere in ERPNext for admins)
 
 doc_events = {
-    "Payment Entry": {
-        "before_validate": (
-            "scout_manager.scout_manager.accounting.payment_entry"
-            ".inherit_dimensions_from_references"
-        ),
-    },
+	"Payment Entry": {
+		"before_validate": (
+			"scout_manager.scout_manager.accounting.payment_entry.inherit_dimensions_from_references"
+		),
+	},
 }
 ```
 
