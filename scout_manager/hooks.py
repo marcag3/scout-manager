@@ -331,6 +331,9 @@ doc_events = {
 # ignore_translatable_strings_from = []
 
 scheduler_events = {
+	"hourly": [
+		"scout_manager.scout_manager.invoice_intake.processor.retry_failed_intakes",
+	],
 	"daily": [
 		"scout_manager.scout_manager.invoice_intake.processor.expire_stale_requests",
 	],

@@ -4,10 +4,12 @@ Each run reads the whole thread again (invoice files plus every message), so an 
 question is understood with the question that prompted it. See docs/design/invoice-intake.md.
 """
 
+import html
 import json
+import re
 
 import frappe
-from frappe.utils import add_days, cstr, flt, getdate, now_datetime, strip_html_tags
+from frappe.utils import add_days, add_to_date, cstr, flt, getdate, now_datetime, strip_html_tags
 
 from scout_manager.scout_manager.config.names import (
 	DOCTYPE_INVOICE_INTAKE,
@@ -26,6 +28,7 @@ from scout_manager.scout_manager.invoice_intake.purchase_invoice import (
 	create_purchase_invoice,
 	find_duplicate,
 	intake_files,
+	is_from_intake_sender,
 )
 from scout_manager.scout_manager.utils.cost_centers import get_unit_cost_centers
 
@@ -36,6 +39,11 @@ MAX_FILES = 5
 MIN_IMAGE_BYTES = 20 * 1024
 MAX_SUPPLIERS_IN_PROMPT = 500
 STALE_AFTER_DAYS = 7
+# A run waits on the intake row lock while another run calls the model: try again a few times.
+MAX_LOCK_RETRIES = 5
+# Error intakes are retried once by the hourly job, after this delay.
+RETRY_AFTER_MINUTES = 30
+LINE_BREAK_TAGS = re.compile(r"<\s*(br|/p|/div|/li|/tr)\b[^>]*>", re.IGNORECASE)
 
 
 def get_settings():
@@ -46,35 +54,59 @@ def on_communication_update(doc, method=None):
 	"""doc_events hook: queue processing when an email arrives on an intake.
 
 	Frappe saves a received Communication twice (insert, then again with its attachments) in
-	the same transaction. The job runs after commit and is deduplicated, so it runs once and
-	sees the attachments.
+	the same transaction. The job runs after commit, so it sees the attachments. The job id is
+	per email: a reply that arrives while an earlier email is still being read gets its own
+	run, which waits for the intake lock and then reads the whole thread again. A run with
+	nothing new to read returns early.
 	"""
 	if doc.reference_doctype != DOCTYPE_INVOICE_INTAKE or doc.sent_or_received != "Received":
 		return
 	if doc.communication_medium != "Email":
 		return
+	enqueue_processing(doc.reference_name, job_key=doc.name, enqueue_after_commit=True)
+
+
+def enqueue_processing(intake, job_key, force=False, attempt=0, enqueue_after_commit=False):
 	frappe.enqueue(
 		"scout_manager.scout_manager.invoice_intake.processor.process_intake",
 		queue="default",
-		job_id=f"scout-invoice-intake::{doc.reference_name}",
+		job_id=f"scout-invoice-intake::{intake}::{job_key}::{attempt}",
 		deduplicate=True,
-		enqueue_after_commit=True,
-		intake=doc.reference_name,
+		enqueue_after_commit=enqueue_after_commit,
+		intake=intake,
+		force=force,
+		attempt=attempt,
+		job_key=job_key,
 	)
 
 
-def process_intake(intake, force=False, extractor=None):
+def process_intake(intake, force=False, extractor=None, attempt=0, job_key=None):
 	settings = get_settings()
 	if not settings.enabled:
 		return
 
-	doc = frappe.get_doc(DOCTYPE_INVOICE_INTAKE, intake, for_update=True)
+	try:
+		doc = frappe.get_doc(DOCTYPE_INVOICE_INTAKE, intake, for_update=True)
+	except frappe.QueryTimeoutError:
+		# Another run holds the intake while it waits for the model. Queue this one again
+		# rather than lose the email it was started for.
+		frappe.db.rollback()
+		if attempt < MAX_LOCK_RETRIES:
+			enqueue_processing(intake, job_key or "retry", force=force, attempt=attempt + 1)
+		else:
+			frappe.log_error(title=f"Scout Invoice Intake {intake}: lock timeout")
+		return
+
+	if doc.purchase_invoice:
+		return
 	if doc.status not in OPEN_STATUSES and not force:
 		return
 
 	latest = _latest_received_communication(doc.name)
 	if latest and latest == doc.last_processed_communication and not force:
 		return
+	previous_status = doc.status
+	previous_communication = doc.last_processed_communication
 	doc.last_processed_communication = latest
 
 	frappe.db.savepoint("scout_invoice_intake")
@@ -84,7 +116,9 @@ def process_intake(intake, force=False, extractor=None):
 		frappe.db.rollback(save_point="scout_invoice_intake")
 		frappe.log_error(title=f"Scout Invoice Intake {intake}")
 		doc = frappe.get_doc(DOCTYPE_INVOICE_INTAKE, intake)
-		doc.last_processed_communication = latest
+		# A first failure leaves the email unread so the hourly job tries it again (model
+		# overloaded, timeout). A second failure on the same email marks it read.
+		doc.last_processed_communication = latest if previous_status == "Error" else previous_communication
 		doc.status = "Error"
 		doc.error = cstr(exc)[:500]
 		messages.notify_treasurer(doc, doc.error)
@@ -174,14 +208,14 @@ def review_reasons(doc):
 			f"Unknown supplier: {doc.supplier_name_raw or '?'}"
 			+ (f" ({doc.supplier_tax_id_raw})" if doc.supplier_tax_id_raw else "")
 		)
-	if not flt(doc.grand_total):
-		reasons.append("Total not read")
+	if flt(doc.grand_total) <= 0:
+		reasons.append("Total not read or not positive")
 	if not doc.bill_date:
 		reasons.append("Invoice date not read")
 	company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
 	if doc.currency and company_currency and doc.currency != company_currency:
 		reasons.append(f"Currency {doc.currency}")
-	duplicate = find_duplicate(doc.supplier, doc.bill_no)
+	duplicate = find_duplicate(doc.supplier, doc.bill_no, company=doc.company)
 	if duplicate:
 		reasons.append(f"Already recorded in {duplicate}")
 	return reasons
@@ -189,6 +223,7 @@ def review_reasons(doc):
 
 def apply_extraction(doc, result, choices, sender):
 	"""Copy the model's values onto the intake, keeping only picks that exist."""
+	previous_notes = cstr(json.loads(doc.extracted_json or "{}").get("notes")).strip()
 	doc.extracted_json = json.dumps(result, ensure_ascii=False, indent=1, sort_keys=True)
 
 	def pick(value, options):
@@ -214,7 +249,7 @@ def apply_extraction(doc, result, choices, sender):
 		else None
 	)
 	notes = cstr(result.get("notes")).strip()
-	if notes:
+	if notes and notes != previous_notes:
 		doc.add_comment("Comment", text=frappe.utils.escape_html(f"Lecture automatique : {notes}"))
 
 
@@ -292,6 +327,12 @@ def load_invoice_files(intake, settings):
 
 
 def load_thread(intake):
+	"""Our emails and the sender's, oldest first.
+
+	Frappe files any email whose subject carries "(#<intake>)" on the intake, whoever sent it:
+	received emails from another address are left out, so they cannot answer for the sender.
+	"""
+	intake_sender = frappe.db.get_value(DOCTYPE_INVOICE_INTAKE, intake, "sender")
 	rows = frappe.get_all(
 		"Communication",
 		filters={
@@ -299,17 +340,24 @@ def load_thread(intake):
 			"reference_name": intake,
 			"communication_type": "Communication",
 		},
-		fields=["sent_or_received", "creation", "content", "subject"],
+		fields=["sent_or_received", "sender", "creation", "content", "subject"],
 		order_by="creation asc",
 	)
 	return [
 		ThreadMessage(
 			from_sender=row.sent_or_received == "Received",
 			sent_on=str(row.creation),
-			text=f"Subject: {cstr(row.subject)}\n\n{strip_html_tags(cstr(row.content))}"[:8000],
+			text=f"Subject: {cstr(row.subject)}\n\n{html_to_text(row.content)}"[:8000],
 		)
 		for row in rows
+		if row.sent_or_received != "Received" or is_from_intake_sender(row.sender, intake_sender)
 	]
+
+
+def html_to_text(content):
+	"""Plain text that keeps line breaks, so numbered choices stay one per line."""
+	text = LINE_BREAK_TAGS.sub("\n", cstr(content))
+	return html.unescape(strip_html_tags(text)).strip()
 
 
 def load_choices(company):
@@ -335,6 +383,19 @@ def load_choices(company):
 		cost_centers=cost_centers,
 		suppliers=[{key: value for key, value in row.items() if value} for row in suppliers],
 	)
+
+
+def retry_failed_intakes():
+	"""Hourly: read again, once, the intakes whose last run failed on an email still unread."""
+	cutoff = add_to_date(now_datetime(), minutes=-RETRY_AFTER_MINUTES)
+	for row in frappe.get_all(
+		DOCTYPE_INVOICE_INTAKE,
+		filters={"status": "Error", "modified": ["<", cutoff], "purchase_invoice": ["is", "not set"]},
+		fields=["name", "last_processed_communication"],
+	):
+		latest = _latest_received_communication(row.name)
+		if latest and latest != row.last_processed_communication:
+			enqueue_processing(row.name, job_key=latest)
 
 
 def expire_stale_requests():

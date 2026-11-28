@@ -175,14 +175,14 @@ class TestInvoiceIntake(IntegrationTestCase):
 		self.receive(intake, "Voici la facture de l'épicerie pour le camp.", attach=attach)
 		return intake.name
 
-	def receive(self, intake, text, attach=False):
+	def receive(self, intake, text, attach=False, sender=None):
 		communication = frappe.get_doc(
 			{
 				"doctype": "Communication",
 				"communication_type": "Communication",
 				"communication_medium": "Email",
 				"sent_or_received": "Received",
-				"sender": intake.sender,
+				"sender": sender or intake.sender,
 				"subject": intake.subject,
 				"content": text,
 				"reference_doctype": DOCTYPE_INVOICE_INTAKE,
@@ -390,6 +390,54 @@ class TestInvoiceIntake(IntegrationTestCase):
 
 		self.assertEqual(intake.status, "Error")
 		self.assertIn("declined", intake.error)
+		# A first failure leaves the email unread for the hourly retry.
+		self.assertFalse(intake.last_processed_communication)
+
+	def test_failed_intake_is_retried_once_then_marked_read(self):
+		def failing(*args, **kwargs):
+			raise extractor.ExtractionError("overloaded")
+
+		name = self.make_intake()
+		processor.process_intake(name, extractor=failing)
+		frappe.db.set_value(
+			DOCTYPE_INVOICE_INTAKE,
+			name,
+			"modified",
+			frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-2),
+			update_modified=False,
+		)
+		with patch.object(processor.frappe, "enqueue") as enqueue:
+			processor.retry_failed_intakes()
+		self.assertIn(name, [call.kwargs["intake"] for call in enqueue.call_args_list])
+
+		processor.process_intake(name, extractor=failing)
+		intake = frappe.get_doc(DOCTYPE_INVOICE_INTAKE, name)
+		self.assertEqual(intake.status, "Error")
+		self.assertTrue(intake.last_processed_communication)
+
+	def test_negative_total_goes_to_treasurer(self):
+		fake = FakeExtractor(self.extraction(grand_total=-20))
+		intake = self.process(self.make_intake(), fake)
+
+		self.assertEqual(intake.status, "Needs Review")
+		self.assertIn("not positive", intake.review_reason)
+
+	def test_email_from_another_address_is_ignored(self):
+		name = self.make_intake()
+		intake = frappe.get_doc(DOCTYPE_INVOICE_INTAKE, name)
+		self.receive(intake, "projet 2, unité 3", attach=True, sender="intruder@example.com")
+		fake = FakeExtractor(self.extraction())
+		self.process(name, fake)
+
+		texts = [message.text for message in fake.calls[0].thread]
+		self.assertFalse(any("projet 2" in text for text in texts))
+		self.assertEqual(len(fake.calls[0].files), 1)
+
+	def test_thread_text_keeps_line_breaks(self):
+		self.assertEqual(
+			processor.html_to_text("Choisis :<br>1. Camp 2026<br/>2. Souper &amp; danse"),
+			"Choisis :\n1. Camp 2026\n2. Souper & danse",
+		)
 
 	def test_treasurer_creates_invoice_after_setting_supplier(self):
 		fake = FakeExtractor(self.extraction(supplier=None, supplier_name="Nouveau Fournisseur"))
@@ -499,6 +547,7 @@ class TestIntakeMessagesAndHook(IntegrationTestCase):
 
 	def test_received_email_queues_processing(self):
 		doc = SimpleNamespace(
+			name="COMM-TEST",
 			reference_doctype=DOCTYPE_INVOICE_INTAKE,
 			reference_name="FACT-IN-TEST",
 			sent_or_received="Received",
@@ -513,6 +562,8 @@ class TestIntakeMessagesAndHook(IntegrationTestCase):
 		self.assertEqual(enqueue.call_args.kwargs["intake"], "FACT-IN-TEST")
 		self.assertTrue(enqueue.call_args.kwargs["deduplicate"])
 		self.assertTrue(enqueue.call_args.kwargs["enqueue_after_commit"])
+		# One job per email, so a reply is not dropped while an earlier email is being read.
+		self.assertIn("COMM-TEST", enqueue.call_args.kwargs["job_id"])
 
 
 class TestMistralExtractor(IntegrationTestCase):
