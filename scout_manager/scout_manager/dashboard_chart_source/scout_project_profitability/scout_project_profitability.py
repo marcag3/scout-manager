@@ -6,6 +6,7 @@ from frappe.utils import today
 from frappe.utils.dashboard import cache_source
 
 from scout_manager.scout_manager.config.names import REPORT_RENTABILITE_CC
+
 # Projects with the largest profit or deficit; more bars make the labels unreadable.
 MAX_PROJECTS = 10
 

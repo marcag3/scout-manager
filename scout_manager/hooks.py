@@ -56,16 +56,18 @@ after_migrate = [
 
 # required_apps = []
 
-# Each item in the list will be shown as an app in the apps page
-# add_to_apps_screen = [
-# 	{
-# 		"name": "scout_manager",
-# 		"logo": "/assets/scout_manager/logo.png",
-# 		"title": "Scout Manager",
-# 		"route": "/scout_manager",
-# 		"has_permission": "scout_manager.api.permission.has_app_permission"
-# 	}
-# ]
+# Each item in the list will be shown as an app in the apps page.
+# The icon opens the first entry of the app's dock (scout_manager/dock); the route is the
+# fallback when the dock cannot resolve, and what a user's default app redirects to.
+add_to_apps_screen = [
+	{
+		"name": "scout_manager",
+		"logo": "/assets/scout_manager/logo.jpg",
+		"title": "Scout Manager",
+		"route": "/desk/scout-treasurer",
+		"has_permission": "scout_manager.scout_manager.api.permission.has_app_permission",
+	}
+]
 
 # Includes in <head>
 # ------------------

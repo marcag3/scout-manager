@@ -10,25 +10,26 @@ from scout_manager.scout_manager.config.names import (
 	REPORT_BALANCE_SHEET_CC,
 	REPORT_RENTABILITE_CC,
 	ROLE_SCOUT_TREASURER,
+	SIDEBAR_SCOUT_MANAGER,
 	WORKSPACE_SCOUT_TREASURER,
 )
 
 ROLE = ROLE_SCOUT_TREASURER
 WORKSPACE = WORKSPACE_SCOUT_TREASURER
-SIDEBAR = WORKSPACE_SCOUT_TREASURER
+SIDEBAR = SIDEBAR_SCOUT_MANAGER
 DASHBOARD = WORKSPACE_SCOUT_TREASURER
 
 DOCTYPE_ICONS = {
 	"Customer": "customer",
 	"Contact": "contact",
-	"Address": "address",
-	"Supplier": "supplier",
+	"Address": "map-pin",
+	"Supplier": "truck",
 	"Sales Invoice": "receipt",
 	"Item": "stock",
 	"Dunning": "mail",
 	"Process Statement Of Accounts": "mail",
-	"Purchase Invoice": "purchase-invoice",
-	"Payment Entry": "payment",
+	"Purchase Invoice": "receipt-text",
+	"Payment Entry": "banknote",
 	"Payment Reconciliation": "tool",
 	"Unreconcile Payment": "split",
 	"Bank Statement Import": "upload",
@@ -38,19 +39,22 @@ DOCTYPE_ICONS = {
 	"Bank Clearance": "check",
 	"Process Payment Reconciliation": "tool",
 	"Bank Transaction Rule": "filter",
-	"Bank Transaction": "bank",
+	"Bank Transaction": "landmark",
 	"Journal Entry": "book",
 	"Period Closing Voucher": "lock",
 	"Cost Center": "organization",
 	"Project": "project",
 	"Budget": "wallet",
-	"Account": "tree",
-	"Bank": "bank",
-	"Bank Account": "bank",
+	"Account": "folder-tree",
+	"Bank": "landmark",
+	"Bank Account": "landmark",
 	"Fiscal Year": "calendar",
 	"Accounts Settings": "settings",
 	"GL Entry": "list",
 }
+
+# Sidebar icons must exist in Frappe's icon sets (public/icons); an unknown name renders blank.
+SHORTCUT_ICONS = {"Dashboard": "layout-dashboard", "URL": "landmark"}
 
 # DocType -> permission level for the Scout Treasurer role.
 # Transactional docs need submit; setup masters need write; audit views are read-only.
@@ -81,7 +85,16 @@ DOCTYPE_PERMISSIONS = {
 		"report": 1,
 	},
 	"Item": {"read": 1, "write": 1, "create": 1, "export": 1, "print": 1, "email": 1, "report": 1},
-	"Dunning": {"read": 1, "write": 1, "create": 1, "submit": 1, "cancel": 1, "export": 1, "print": 1, "email": 1},
+	"Dunning": {
+		"read": 1,
+		"write": 1,
+		"create": 1,
+		"submit": 1,
+		"cancel": 1,
+		"export": 1,
+		"print": 1,
+		"email": 1,
+	},
 	"Process Statement Of Accounts": {
 		"read": 1,
 		"write": 1,
@@ -123,7 +136,15 @@ DOCTYPE_PERMISSIONS = {
 	"Bank Clearance": {"read": 1, "write": 1, "create": 1, "submit": 1, "cancel": 1},
 	"Process Payment Reconciliation": {"read": 1, "write": 1, "create": 1, "submit": 1, "cancel": 1},
 	"Bank Transaction Rule": {"read": 1, "write": 1, "create": 1, "delete": 1},
-	"Bank Transaction": {"read": 1, "write": 1, "create": 1, "submit": 1, "cancel": 1, "export": 1, "report": 1},
+	"Bank Transaction": {
+		"read": 1,
+		"write": 1,
+		"create": 1,
+		"submit": 1,
+		"cancel": 1,
+		"export": 1,
+		"report": 1,
+	},
 	"Journal Entry": {
 		"read": 1,
 		"write": 1,
@@ -269,7 +290,10 @@ def refresh_renamed_workspace_links():
 			else:
 				block.label = new_target
 			changed = True
-		elif block.custom_block_name == ARGENT_DISPONIBLE_BLOCK and block.label != ARGENT_DISPONIBLE_BLOCK_LABEL:
+		elif (
+			block.custom_block_name == ARGENT_DISPONIBLE_BLOCK
+			and block.label != ARGENT_DISPONIBLE_BLOCK_LABEL
+		):
 			block.label = ARGENT_DISPONIBLE_BLOCK_LABEL
 			changed = True
 
@@ -367,25 +391,30 @@ def _replace_banking_shortcuts(workspace):
 		workspace.append("shortcuts", row)
 
 
+def _recount_card_links(workspace):
+	"""Set each Card Break's link_count to the Link rows under it.
+
+	Moving banking links out of other cards would otherwise leave those cards counting rows they
+	no longer hold, and Workspace.build_links_table_from_card deletes by that count on the next
+	card edit in the UI.
+	"""
+	card = None
+	for link in workspace.links:
+		if link.type == "Card Break":
+			card = link
+			card.link_count = 0
+		elif card is not None and link.type == "Link":
+			card.link_count += 1
+
+
 def ensure_banking_workspace_links():
 	"""Add ERPNext v16 banking links and shortcuts to the Scout Treasurer workspace."""
 	if not frappe.db.exists("Workspace", WORKSPACE):
 		return
 
 	workspace = frappe.get_doc("Workspace", WORKSPACE)
-	banking_idx = next(
-		(i for i, link in enumerate(workspace.links) if link.label == "Banking" and link.type == "Card Break"),
-		None,
-	)
-	if banking_idx is None:
-		return
-
-	next_break = next(
-		(i for i, link in enumerate(workspace.links) if i > banking_idx and link.type == "Card Break"),
-		len(workspace.links),
-	)
-	existing_banking = {link.label: link.as_dict() for link in workspace.links[banking_idx + 1 : next_break]}
-	ordered_specs = BANKING_LINKS + [
+	ordered_specs = [
+		*BANKING_LINKS,
 		{
 			"label": "Scout Bank Import",
 			"link_to": "Scout Bank Import",
@@ -427,24 +456,53 @@ def ensure_banking_workspace_links():
 			"onboard": 0,
 		},
 	]
+	banking_labels = {spec["label"] for spec in ordered_specs}
+
+	# Keep one copy of each banking link wherever it sits, then rebuild the section around it. Rows
+	# stranded outside the section (stale idx, earlier duplicates) would otherwise be kept as well
+	# as re-added, growing the table on every migrate.
+	existing_banking = {}
+	other_links = []
+	for link in workspace.links:
+		if link.type == "Link" and link.label in banking_labels:
+			existing_banking.setdefault(link.label, link.as_dict())
+		else:
+			other_links.append(link.as_dict())
+
+	banking_idx = next(
+		(
+			i
+			for i, link in enumerate(other_links)
+			if link["label"] == "Banking" and link["type"] == "Card Break"
+		),
+		None,
+	)
+	if banking_idx is None:
+		return
+
+	next_break = next(
+		(i for i, link in enumerate(other_links) if i > banking_idx and link["type"] == "Card Break"),
+		len(other_links),
+	)
 	ordered_banking = [existing_banking.get(spec["label"], spec) for spec in ordered_specs]
 
-	prefix = [link.as_dict() for link in workspace.links[:banking_idx]]
-	suffix = [link.as_dict() for link in workspace.links[next_break:]]
-	card_break = workspace.links[banking_idx].as_dict()
+	prefix = other_links[:banking_idx]
+	suffix = other_links[next_break:]
+	card_break = other_links[banking_idx]
 	card_break["link_count"] = len(ordered_banking)
 
+	# idx is dropped so the table is renumbered in order; carried-over values collide with new rows.
 	workspace.links = []
-	for row in prefix + [card_break] + ordered_banking + suffix:
+	for row in [*prefix, card_break, *ordered_banking, *suffix]:
+		row.pop("idx", None)
 		workspace.append("links", row)
+	_recount_card_links(workspace)
 
 	_replace_banking_shortcuts(workspace)
 
 	content = json.loads(workspace.content or "[]")
 	shortcut_names = {
-		block["data"].get("shortcut_name")
-		for block in content
-		if block.get("type") == "shortcut"
+		block["data"].get("shortcut_name") for block in content if block.get("type") == "shortcut"
 	}
 	dashboard_idx = next(
 		(
@@ -461,7 +519,10 @@ def ensure_banking_workspace_links():
 		)
 
 	for block in content:
-		if block.get("type") == "shortcut" and block["data"].get("shortcut_name") == "Bank Statement Importer":
+		if (
+			block.get("type") == "shortcut"
+			and block["data"].get("shortcut_name") == "Bank Statement Importer"
+		):
 			block["data"]["shortcut_name"] = "Scout Bank Import"
 
 	seen_shortcut_names = set()
@@ -536,14 +597,13 @@ def _build_sidebar_items(workspace):
 	]
 
 	shortcut_link_targets = {
-		shortcut.link_to
-		for shortcut in workspace.shortcuts
-		if shortcut.type != "URL" and shortcut.link_to
+		shortcut.link_to for shortcut in workspace.shortcuts if shortcut.type != "URL" and shortcut.link_to
 	}
 
 	for shortcut in workspace.shortcuts:
 		items.append(_sidebar_item_for_shortcut(shortcut))
 
+	seen_links = set()
 	for link in workspace.links:
 		if link.type == "Card Break":
 			items.append(
@@ -563,8 +623,9 @@ def _build_sidebar_items(workspace):
 		if link.type != "Link":
 			continue
 
-		if link.link_to in shortcut_link_targets:
+		if link.link_to in shortcut_link_targets or (link.link_type, link.link_to) in seen_links:
 			continue
+		seen_links.add((link.link_type, link.link_to))
 
 		icon = "table" if link.link_type == "Report" else DOCTYPE_ICONS.get(link.link_to, "")
 		items.append(
@@ -589,7 +650,7 @@ def _sidebar_item_for_shortcut(shortcut):
 	item = {
 		"type": "Link",
 		"label": shortcut.label,
-		"icon": "chart",
+		"icon": SHORTCUT_ICONS.get(shortcut.type) or DOCTYPE_ICONS.get(shortcut.link_to, ""),
 		"child": 0,
 		"collapsible": 1,
 		"indent": 0,

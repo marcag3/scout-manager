@@ -6,11 +6,11 @@ from scout_manager.scout_manager.bank_reconciliation.csv_importer import (
 	parse_amount,
 	parse_csv,
 )
+from scout_manager.scout_manager.bank_reconciliation.default_configs import sync_desjardins_default_config
 from scout_manager.scout_manager.bank_reconciliation.duplicate_detector import (
 	deduplicate_transactions,
 	transaction_fingerprint,
 )
-from scout_manager.scout_manager.bank_reconciliation.default_configs import sync_desjardins_default_config
 from scout_manager.scout_manager.bank_reconciliation.import_config import (
 	ImportConfig,
 	get_default_config_path,
@@ -66,7 +66,7 @@ class TestCSVImporter(IntegrationTestCase):
 		self.assertEqual(parsed.closing_balance, 1637.66)
 
 	def test_iso_8859_1_encoding(self):
-		row = "Test,1234567890,,2025/09/15,,Virement Interac à /SMGM /,,,\"150,00\",,,,,\"1 650,00\"\n"
+		row = 'Test,1234567890,,2025/09/15,,Virement Interac à /SMGM /,,,"150,00",,,,,"1 650,00"\n'
 		parsed = parse_csv(row.encode("iso-8859-1"), DESJARDINS_CONFIG)
 		self.assertIn("à", parsed.transactions[0]["description"])
 		self.assertNotIn("ŕ", parsed.transactions[0]["description"])

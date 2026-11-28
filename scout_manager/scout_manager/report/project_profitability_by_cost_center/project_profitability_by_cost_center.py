@@ -1,14 +1,13 @@
 import erpnext
 import frappe
 from frappe import _
+
 from scout_manager.scout_manager.utils.cost_centers import get_unit_cost_centers
-from scout_manager.scout_manager.utils.report_columns import build_pivot_columns, build_pivot_selects
 from scout_manager.scout_manager.utils.permissions import require_company_access
+from scout_manager.scout_manager.utils.report_columns import build_pivot_columns, build_pivot_selects
 
 PROFIT_ROOT_TYPES = ("Income", "Expense")
-VALUE_EXPR = (
-	"CASE WHEN acc.root_type IN %(root_types)s THEN gle.credit - gle.debit ELSE 0 END"
-)
+VALUE_EXPR = "CASE WHEN acc.root_type IN %(root_types)s THEN gle.credit - gle.debit ELSE 0 END"
 
 
 def execute(filters=None):

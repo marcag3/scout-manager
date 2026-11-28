@@ -3,8 +3,8 @@
 import frappe
 
 from scout_manager.scout_manager.config.names import (
-	APP_DASHBOARD_CHARTS,
 	APP_DASHBOARD_CHART_SOURCES,
+	APP_DASHBOARD_CHARTS,
 	APP_MODULE,
 	APP_NAME,
 	APP_NUMBER_CARDS,
@@ -12,6 +12,8 @@ from scout_manager.scout_manager.config.names import (
 	APP_WORKSPACES,
 	ARGENT_DISPONIBLE_BLOCK,
 	ARGENT_DISPONIBLE_JS,
+	SIDEBAR_SCOUT_MANAGER,
+	WORKSPACE_SCOUT_TREASURER,
 )
 
 
@@ -28,9 +30,17 @@ def remove_site_owned_duplicates():
 			removed.append(f"Report/{report_name}")
 
 	for asset_name in APP_WORKSPACES:
-		for doctype in ("Workspace", "Sidebar", "Workspace Sidebar", "Dashboard", "Desktop Icon"):
+		for doctype in ("Workspace", "Sidebar", "Dashboard"):
 			if _remove_app_asset(doctype, asset_name):
 				removed.append(f"{doctype}/{asset_name}")
+
+	# The app sidebar is named after the module, not the workspace: check it on its own.
+	if SIDEBAR_SCOUT_MANAGER not in APP_WORKSPACES and _remove_app_asset("Sidebar", SIDEBAR_SCOUT_MANAGER):
+		removed.append(f"Sidebar/{SIDEBAR_SCOUT_MANAGER}")
+
+	# The app now ships a Dock instead of a Desktop Icon: drop site-built icons left from before.
+	if _remove_site_desktop_icon(WORKSPACE_SCOUT_TREASURER):
+		removed.append(f"Desktop Icon/{WORKSPACE_SCOUT_TREASURER}")
 
 	for chart_name in APP_DASHBOARD_CHARTS:
 		if _remove_module_owned_doc("Dashboard Chart", chart_name):
@@ -71,13 +81,22 @@ def _remove_app_asset(doctype, name):
 	if not frappe.db.exists(doctype, name):
 		return False
 
-	if doctype == "Desktop Icon":
-		if frappe.db.get_value(doctype, name, "app") == APP_NAME:
-			return False
-	elif frappe.db.get_value(doctype, name, "module") == APP_MODULE:
+	if frappe.db.get_value(doctype, name, "module") == APP_MODULE:
 		return False
 
 	frappe.delete_doc(doctype, name, force=True, ignore_permissions=True)
+	return True
+
+
+def _remove_site_desktop_icon(name):
+	"""Desktop Icon has no module: a site-built copy is one the app did not ship."""
+	if not frappe.db.exists("Desktop Icon", name):
+		return False
+
+	if frappe.db.get_value("Desktop Icon", name, "app") == APP_NAME:
+		return False
+
+	frappe.delete_doc("Desktop Icon", name, force=True, ignore_permissions=True)
 	return True
 
 
