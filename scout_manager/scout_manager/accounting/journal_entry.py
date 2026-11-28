@@ -23,13 +23,9 @@ def sync_bank_entry_dimensions(doc, method=None):
 	for dim in DIMENSIONS:
 		unique = values[dim]
 		if len(unique) > 1:
-			display = ", ".join(
-				v or _("(empty)") for v in sorted(unique, key=lambda x: x or "")
-			)
+			display = ", ".join(v or _("(empty)") for v in sorted(unique, key=lambda x: x or ""))
 			frappe.throw(
-				_("Bank entry account rows have different {0}: {1}.").format(
-					_(frappe.unscrub(dim)), display
-				)
+				_("Bank entry account rows have different {0}: {1}.").format(_(frappe.unscrub(dim)), display)
 			)
 
 	for dim in DIMENSIONS:

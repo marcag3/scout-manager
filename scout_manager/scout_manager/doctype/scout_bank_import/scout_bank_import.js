@@ -7,7 +7,11 @@ frappe.ui.form.on("Scout Bank Import", {
 		frm.events.ensure_import_config(frm);
 
 		if (!frm.is_new() && frm.doc.status === "Draft") {
-			frm.add_custom_button(__("Import Transactions"), () => frm.events.run_import(frm), __("Actions"));
+			frm.add_custom_button(
+				__("Import Transactions"),
+				() => frm.events.run_import(frm),
+				__("Actions"),
+			);
 		}
 
 		if (frm.doc.import_file) {
@@ -73,8 +77,8 @@ frappe.ui.form.on("Scout Bank Import", {
 			if (!config) {
 				frappe.msgprint(
 					__(
-						"No import config available. Ask an administrator to set up a default Bank Import Config."
-					)
+						"No import config available. Ask an administrator to set up a default Bank Import Config.",
+					),
 				);
 				return;
 			}
@@ -136,16 +140,16 @@ frappe.ui.form.on("Scout Bank Import", {
 					<td>${frappe.utils.escape_html(row.description || "")}</td>
 					<td class="text-right">${format_currency(row.withdrawal || 0)}</td>
 					<td class="text-right">${format_currency(row.deposit || 0)}</td>
-				</tr>`
+				</tr>`,
 			)
 			.join("");
 
 		const total_note =
 			data.total_transactions > (data.transactions || []).length
-				? `<p class="text-muted">${__(
-						"Showing first {0} of {1} transactions",
-						[(data.transactions || []).length, data.total_transactions]
-					)}</p>`
+				? `<p class="text-muted">${__("Showing first {0} of {1} transactions", [
+						(data.transactions || []).length,
+						data.total_transactions,
+					])}</p>`
 				: `<p class="text-muted">${__("{0} transactions", [data.total_transactions || 0])}</p>`;
 
 		const html = `
@@ -185,7 +189,10 @@ frappe.ui.form.on("Scout Bank Import", {
 					}
 
 					frappe.show_alert({
-						message: __("Created {0}, skipped {1}", [message.created, message.skipped]),
+						message: __("Created {0}, skipped {1}", [
+							message.created,
+							message.skipped,
+						]),
 						indicator: message.created ? "green" : "orange",
 					});
 					frm.reload_doc();

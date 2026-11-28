@@ -25,10 +25,7 @@ def get_argent_disponible_by_unit(company=None, to_date=None):
 		"company": company,
 		"to_date": str(to_date),
 		"currency": frappe.db.get_value("Company", company, "default_currency"),
-		"units": [
-			_normalize_row(row)
-			for row in sort_by_unit_order(rows, get_unit_cost_centers(company))
-		],
+		"units": [_normalize_row(row) for row in sort_by_unit_order(rows, get_unit_cost_centers(company))],
 		"totals": _calc_totals(rows),
 	}
 

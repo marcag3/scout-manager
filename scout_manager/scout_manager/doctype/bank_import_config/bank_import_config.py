@@ -32,7 +32,7 @@ class BankImportConfig(Document):
 
 		try:
 			json.loads(self.config_json)
-		except (TypeError, json.JSONDecodeError):
+		except TypeError, json.JSONDecodeError:
 			frappe.throw(_("Config JSON must be valid JSON"))
 
 	def _ensure_single_default(self):

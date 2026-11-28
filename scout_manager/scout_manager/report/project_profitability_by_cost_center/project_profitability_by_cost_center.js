@@ -41,7 +41,7 @@ frappe.query_reports[REPORT_NAME] = {
 				["year_start_date", "year_end_date"],
 				(r) => {
 					report.fy_dates = r;
-				}
+				},
 			);
 		};
 
@@ -66,7 +66,7 @@ frappe.query_reports[REPORT_NAME] = {
 			frappe.query_reports[REPORT_NAME].open_general_ledger(
 				link.dataset.project,
 				link.dataset.fieldname,
-				link.dataset.costCenter || null
+				link.dataset.costCenter || null,
 			);
 		});
 	},
@@ -77,9 +77,7 @@ frappe.query_reports[REPORT_NAME] = {
 		const fiscal_year = report.get_filter_value("fiscal_year");
 
 		if (!company || !fiscal_year || !project) {
-			frappe.msgprint(
-				__("Please select company and fiscal year.")
-			);
+			frappe.msgprint(__("Please select company and fiscal year."));
 			return;
 		}
 
@@ -105,10 +103,7 @@ frappe.query_reports[REPORT_NAME] = {
 		};
 
 		if (report.fy_dates?.year_start_date) {
-			open_with_dates(
-				report.fy_dates.year_start_date,
-				report.fy_dates.year_end_date
-			);
+			open_with_dates(report.fy_dates.year_start_date, report.fy_dates.year_end_date);
 			return;
 		}
 
@@ -119,7 +114,7 @@ frappe.query_reports[REPORT_NAME] = {
 			(r) => {
 				report.fy_dates = r;
 				open_with_dates(r.year_start_date, r.year_end_date);
-			}
+			},
 		);
 	},
 
@@ -130,8 +125,7 @@ frappe.query_reports[REPORT_NAME] = {
 			return value;
 		}
 
-		const is_drillable =
-			column.cost_center || DRILL_SUFFIX_COLUMNS.has(column.fieldname);
+		const is_drillable = column.cost_center || DRILL_SUFFIX_COLUMNS.has(column.fieldname);
 		if (!is_drillable) {
 			return value;
 		}
@@ -147,9 +141,7 @@ frappe.query_reports[REPORT_NAME] = {
 			`data-fieldname="${frappe.utils.escape_html(column.fieldname)}"`,
 		];
 		if (column.cost_center) {
-			attrs.push(
-				`data-cost-center="${frappe.utils.escape_html(column.cost_center)}"`
-			);
+			attrs.push(`data-cost-center="${frappe.utils.escape_html(column.cost_center)}"`);
 		}
 
 		return `<a href="#" ${attrs.join(" ")} style="cursor:pointer;display:block;text-decoration:none;color:var(--primary);">${value}</a>`;

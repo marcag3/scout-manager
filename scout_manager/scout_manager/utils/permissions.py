@@ -25,7 +25,9 @@ def require_company_access(company):
 	"""
 	allowed = {perm["doc"] for perm in get_user_permissions(frappe.session.user).get("Company", [])}
 	if allowed and company not in allowed:
-		frappe.throw(_("You are not permitted to access company {0}.").format(company), frappe.PermissionError)
+		frappe.throw(
+			_("You are not permitted to access company {0}.").format(company), frappe.PermissionError
+		)
 
 
 def require_cotisation_role():
