@@ -9,10 +9,7 @@
   "default_company",
   "expense_item",
   "column_break_settings",
-  "provider",
   "model",
-  "anthropic_api_key",
-  "mistral_api_key",
   "max_follow_ups",
   "max_file_size_mb"
  ],
@@ -49,33 +46,12 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "provider",
-   "fieldtype": "Select",
-   "label": "Provider",
-   "options": "Claude\nMistral",
-   "default": "Claude",
-   "reqd": 1,
-   "description": "Claude reads with the Anthropic API Key, Mistral with the Mistral API Key."
-  },
-  {
    "fieldname": "model",
-   "fieldtype": "Data",
+   "fieldtype": "Link",
    "label": "Model",
-   "description": "Leave empty for the provider default (claude-opus-5-5 or mistral-small-latest)."
-  },
-  {
-   "fieldname": "anthropic_api_key",
-   "fieldtype": "Password",
-   "label": "Anthropic API Key",
-   "depends_on": "eval:doc.provider==\"Claude\"",
-   "description": "Stored encrypted."
-  },
-  {
-   "fieldname": "mistral_api_key",
-   "fieldtype": "Password",
-   "label": "Mistral API Key",
-   "depends_on": "eval:doc.provider==\"Mistral\"",
-   "description": "Stored encrypted."
+   "options": "Flow Model",
+   "mandatory_depends_on": "eval:doc.enabled",
+   "description": "An Anthropic or Mistral Flow Model. Its API key is set on the Flow Model or its Flow Provider (Flow > Configuration)."
   },
   {
    "fieldname": "max_follow_ups",
@@ -91,7 +67,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-28 14:00:00.000000",
+ "modified": "2026-11-29 08:00:00.000000",
  "modified_by": "Administrator",
  "module": "Scout Manager",
  "name": "Scout Invoice Intake Settings",

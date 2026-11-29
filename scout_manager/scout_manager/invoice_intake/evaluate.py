@@ -1,15 +1,15 @@
-"""Compare a provider's reading of real invoices with what the treasurer recorded.
+"""Compare a Flow Model's reading of real invoices with what the treasurer recorded.
 
 Read-only: it reads submitted Purchase Invoices and their attachments, calls the model,
-and prints how each value compares. Every call is billed on the provider's API key.
+and prints how each value compares. Every call is billed on the Flow Model's API key.
 
     bench --site <site> execute \
         scout_manager.scout_manager.invoice_intake.evaluate.compare \
-        --kwargs '{"provider": "Mistral", "limit": 5}'
+        --kwargs '{"flow_model": "mistral-medium-latest", "limit": 5}'
 
     bench --site <site> execute \
         scout_manager.scout_manager.invoice_intake.evaluate.read_folder \
-        --kwargs '{"folder": "/workspace/development/factures-test", "provider": "Mistral"}'
+        --kwargs '{"folder": "/workspace/development/factures-test", "flow_model": "mistral-medium-latest"}'
 """
 
 import json
@@ -95,7 +95,7 @@ def _same_date(read, recorded):
 		return False
 
 
-def read_folder(folder, provider="Mistral", model=None, company=None):
+def read_folder(folder, flow_model, company=None):
 	"""Read every invoice file in a folder and print what the model found, one file per call.
 
 	For invoices that are not attached in this site (a dev copy without files). The folder
@@ -118,7 +118,7 @@ def read_folder(folder, provider="Mistral", model=None, company=None):
 		started = time.monotonic()
 		try:
 			read = extract_invoice(
-				[invoice], [], choices, model=model, provider=provider, received_on=_date_from_name(file_name)
+				[invoice], [], choices, flow_model=flow_model, received_on=_date_from_name(file_name)
 			)
 		except Exception as exc:
 			entry = {"file": file_name, "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
@@ -134,7 +134,7 @@ def read_folder(folder, provider="Mistral", model=None, company=None):
 		results.append(entry)
 
 	out_path = os.path.join(
-		frappe.utils.get_bench_path(), "logs", f"invoice_intake_folder_{provider.lower()}.json"
+		frappe.utils.get_bench_path(), "logs", f"invoice_intake_folder_{frappe.scrub(flow_model)}.json"
 	)
 	with open(out_path, "w", encoding="utf-8") as out:
 		json.dump(results, out, ensure_ascii=False, indent=1, default=str)
@@ -142,7 +142,7 @@ def read_folder(folder, provider="Mistral", model=None, company=None):
 	return len(results)
 
 
-def compare(provider="Mistral", limit=5, model=None, company=None):
+def compare(flow_model, limit=5, company=None):
 	company = (
 		company or frappe.defaults.get_global_default("company") or frappe.get_all("Company", pluck="name")[0]
 	)
@@ -157,8 +157,7 @@ def compare(provider="Mistral", limit=5, model=None, company=None):
 				[_read_file(row.file)],
 				[],
 				choices,
-				model=model,
-				provider=provider,
+				flow_model=flow_model,
 				received_on=row.posting_date,
 			)
 		except (ExtractionError, Exception) as exc:
@@ -202,8 +201,7 @@ def compare(provider="Mistral", limit=5, model=None, company=None):
 
 	done = [entry for entry in results if "error" not in entry]
 	summary = {
-		"provider": provider,
-		"model": model,
+		"flow_model": flow_model,
 		"invoices": len(results),
 		"errors": len(results) - len(done),
 		"total_ok": sum(1 for entry in done if entry["total_ok"]),
@@ -212,7 +210,9 @@ def compare(provider="Mistral", limit=5, model=None, company=None):
 	}
 	print(json.dumps(summary, ensure_ascii=False))
 
-	path = os.path.join(frappe.utils.get_bench_path(), "logs", f"invoice_intake_eval_{provider.lower()}.json")
+	path = os.path.join(
+		frappe.utils.get_bench_path(), "logs", f"invoice_intake_eval_{frappe.scrub(flow_model)}.json"
+	)
 	with open(path, "w", encoding="utf-8") as out:
 		json.dump({"summary": summary, "results": results}, out, ensure_ascii=False, indent=1, default=str)
 	print(f"Details: {path}")

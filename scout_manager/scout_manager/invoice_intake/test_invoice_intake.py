@@ -36,6 +36,16 @@ def _blank_pdf():
 PDF_BYTES = _blank_pdf()
 
 
+def make_flow_model(model_id, api_key="test-key"):
+	"""A Flow Model with its own key, no Flow Provider: model_config reads the key from it."""
+	title = f"Test {model_id}"
+	if not frappe.db.exists("Flow Model", title):
+		frappe.get_doc(
+			{"doctype": "Flow Model", "title": title, "model_id": model_id, "api_key": api_key, "enabled": 1}
+		).insert(ignore_permissions=True)
+	return title
+
+
 class FakeExtractor:
 	"""Stands in for extract_invoice and returns the queued results in order."""
 
@@ -43,8 +53,8 @@ class FakeExtractor:
 		self.results = list(results)
 		self.calls = []
 
-	def __call__(self, files, thread, choices, model=None, provider=None, received_on=None):
-		self.calls.append(SimpleNamespace(files=files, thread=thread, choices=choices, provider=provider))
+	def __call__(self, files, thread, choices, flow_model=None, received_on=None):
+		self.calls.append(SimpleNamespace(files=files, thread=thread, choices=choices, flow_model=flow_model))
 		return self.results.pop(0)
 
 
@@ -64,7 +74,6 @@ class TestInvoiceIntake(IntegrationTestCase):
 			"default_company": self.company,
 			"max_follow_ups": 2,
 			"max_file_size_mb": 10,
-			"provider": "Claude",
 			"model": None,
 		}.items():
 			frappe.db.set_single_value(DOCTYPE_INVOICE_INTAKE_SETTINGS, field, value)
@@ -266,15 +275,15 @@ class TestInvoiceIntake(IntegrationTestCase):
 		self.assertEqual(len(self.sent), 1)
 		self.assertIn("approbation", self.sent[0])
 		self.assertEqual(fake.calls[0].files[0].media_type, "application/pdf")
-		self.assertEqual(fake.calls[0].provider, "Claude")
 
-	def test_provider_setting_reaches_extractor(self):
-		frappe.db.set_single_value(DOCTYPE_INVOICE_INTAKE_SETTINGS, "provider", "Mistral")
+	def test_model_setting_reaches_extractor(self):
+		model = make_flow_model("mistral/mistral-medium-latest")
+		frappe.db.set_single_value(DOCTYPE_INVOICE_INTAKE_SETTINGS, "model", model)
 		frappe.clear_document_cache(DOCTYPE_INVOICE_INTAKE_SETTINGS, DOCTYPE_INVOICE_INTAKE_SETTINGS)
 		fake = FakeExtractor(self.extraction())
 		self.process(self.make_intake(), fake)
 
-		self.assertEqual(fake.calls[0].provider, "Mistral")
+		self.assertEqual(fake.calls[0].flow_model, model)
 
 	def test_missing_project_is_asked_then_answer_completes(self):
 		name = self.make_intake()
@@ -471,6 +480,24 @@ FULL_EXTRACTION = {
 }
 
 
+CLAUDE = extractor.ModelChoice(extractor.PROVIDER_CLAUDE, "claude-opus-5-5")
+MISTRAL = extractor.ModelChoice(extractor.PROVIDER_MISTRAL, "mistral-medium-latest")
+
+
+class TestFlowModel(IntegrationTestCase):
+	def test_resolves_provider_bare_model_and_key(self):
+		choice = extractor.resolve_model(make_flow_model("mistral/mistral-medium-latest", "k-mistral"))
+		self.assertEqual(choice, extractor.ModelChoice("mistral", "mistral-medium-latest", "k-mistral"))
+
+	def test_other_provider_is_rejected(self):
+		with self.assertRaises(extractor.ExtractionError):
+			extractor.resolve_model(make_flow_model("openai/gpt-5"))
+
+	def test_no_model_is_an_extraction_error(self):
+		with self.assertRaises(extractor.ExtractionError):
+			extractor.resolve_model(None)
+
+
 class TestExtractorRequest(IntegrationTestCase):
 	def test_files_become_document_and_image_blocks(self):
 		files = [
@@ -502,17 +529,17 @@ class TestExtractorRequest(IntegrationTestCase):
 
 	def test_extract_invoice_parses_structured_output(self):
 		client = self._fake_client("end_turn", json.dumps(FULL_EXTRACTION))
-		result = extractor.extract_invoice([], [], extractor.Choices(), client=client)
+		result = extractor.extract_invoice([], [], extractor.Choices(), model=CLAUDE, client=client)
 
 		self.assertEqual(result, FULL_EXTRACTION)
 		request = self.requests[0]
-		self.assertEqual(request["model"], extractor.DEFAULT_MODEL)
+		self.assertEqual(request["model"], "claude-opus-5-5")
 		self.assertEqual(request["output_config"]["format"]["schema"], extractor.EXTRACTION_SCHEMA)
 
 	def test_refusal_raises(self):
 		client = self._fake_client("refusal", "")
 		with self.assertRaises(extractor.ExtractionError):
-			extractor.extract_invoice([], [], extractor.Choices(), client=client)
+			extractor.extract_invoice([], [], extractor.Choices(), model=CLAUDE, client=client)
 
 
 class TestIntakeMessagesAndHook(IntegrationTestCase):
@@ -579,9 +606,7 @@ class TestMistralExtractor(IntegrationTestCase):
 		return SimpleNamespace(chat=SimpleNamespace(complete=complete))
 
 	def extract(self, client, files=()):
-		return extractor.extract_invoice(
-			list(files), [], extractor.Choices(), provider=extractor.PROVIDER_MISTRAL, client=client
-		)
+		return extractor.extract_invoice(list(files), [], extractor.Choices(), model=MISTRAL, client=client)
 
 	def test_files_become_document_and_image_urls(self):
 		files = [
@@ -596,12 +621,12 @@ class TestMistralExtractor(IntegrationTestCase):
 		self.assertEqual(content[0]["document_url"], "data:application/pdf;base64,JVBERg==")
 		self.assertTrue(content[1]["image_url"].startswith("data:image/png;base64,"))
 
-	def test_request_uses_strict_schema_and_default_model(self):
+	def test_request_uses_strict_schema_and_model(self):
 		client = self._fake_client("stop", json.dumps(FULL_EXTRACTION))
 		self.assertEqual(self.extract(client), FULL_EXTRACTION)
 
 		request = self.requests[0]
-		self.assertEqual(request["model"], extractor.DEFAULT_MODELS[extractor.PROVIDER_MISTRAL])
+		self.assertEqual(request["model"], "mistral-medium-latest")
 		json_schema = request["response_format"]["json_schema"]
 		self.assertTrue(json_schema["strict"])
 		self.assertNotIn("format", json.dumps(json_schema["schema"]))
@@ -633,7 +658,6 @@ class TestMistralExtractor(IntegrationTestCase):
 	def test_settings_reject_model_of_other_provider(self):
 		settings = frappe.get_doc(DOCTYPE_INVOICE_INTAKE_SETTINGS)
 		settings.enabled = 0
-		settings.provider = "Mistral"
-		settings.model = "claude-opus-5-5"
+		settings.model = make_flow_model("openai/gpt-5")
 		with self.assertRaises(frappe.ValidationError):
 			settings.save()

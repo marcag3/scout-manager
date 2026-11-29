@@ -161,8 +161,7 @@ def _process(doc, settings, extractor):
 		files,
 		load_thread(doc.name),
 		choices,
-		model=settings.model or None,
-		provider=settings.provider or None,
+		flow_model=settings.model or None,
 		received_on=_first_received_date(doc.name),
 	)
 	apply_extraction(doc, result, choices, sender)

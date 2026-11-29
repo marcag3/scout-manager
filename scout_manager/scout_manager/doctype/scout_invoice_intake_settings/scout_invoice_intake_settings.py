@@ -3,6 +3,7 @@ from frappe import _
 from frappe.model.document import Document
 
 from scout_manager.scout_manager.config.names import DOCTYPE_INVOICE_INTAKE
+from scout_manager.scout_manager.invoice_intake.extractor import PROVIDERS, model_provider
 
 
 class ScoutInvoiceIntakeSettings(Document):
@@ -14,16 +15,13 @@ class ScoutInvoiceIntakeSettings(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
-		anthropic_api_key: DF.Password | None
 		default_company: DF.Link | None
 		email_account: DF.Link | None
 		enabled: DF.Check
 		expense_item: DF.Link | None
 		max_file_size_mb: DF.Int
 		max_follow_ups: DF.Int
-		mistral_api_key: DF.Password | None
-		model: DF.Data | None
-		provider: DF.Literal["Claude", "Mistral"]
+		model: DF.Link | None
 	# end: auto-generated types
 
 	def validate(self):
@@ -53,10 +51,5 @@ class ScoutInvoiceIntakeSettings(Document):
 			frappe.throw(_("Expense Item must be a non-stock item"))
 
 	def _validate_model(self):
-		model = (self.model or "").strip().lower()
-		self.model = model or None
-		if not model:
-			return
-		looks_like = "Claude" if model.startswith("claude") else "Mistral" if "stral" in model else None
-		if looks_like and looks_like != self.provider:
-			frappe.throw(_("Model {0} is not a {1} model").format(self.model, self.provider))
+		if self.model and model_provider(self.model) not in PROVIDERS:
+			frappe.throw(_("Model {0} is not an Anthropic or Mistral model").format(self.model))

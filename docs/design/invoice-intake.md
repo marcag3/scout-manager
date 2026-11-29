@@ -59,15 +59,17 @@ presque toujours des logos de signature.
 
 ### Extraction
 
-- Deux fournisseurs au choix dans les réglages (*Provider*) :
-  - **Claude** (défaut `claude-opus-5-5`) : sortie JSON stricte, repli automatique sur un
+- Le champ *Model* des réglages pointe vers un **Flow Model** (Frappe, `/desk/flow`), qui
+  donne le fournisseur, le modèle et la clé. Deux fournisseurs sont pris en charge, chacun
+  appelé avec son propre SDK :
+  - **Anthropic** (par exemple `anthropic/claude-opus-5-5`) : sortie JSON stricte, repli automatique sur un
     autre modèle si Claude refuse de lire.
-  - **Mistral** (défaut `mistral-medium-latest`) : PDF envoyé en `document_url`, photos en
+  - **Mistral** (par exemple `mistral/mistral-medium-latest`, le meilleur de l'essai du
+    2026-11-28) : PDF envoyé en `document_url`, photos en
     `image_url`, sortie `json_schema` stricte (sans les `format` de chaînes, que Mistral
     ne documente pas).
   - Même prompt, même schéma, et la réponse est revérifiée dans le code (clés, types)
     quel que soit le fournisseur.
-  - Le champ *Model* vide prend le modèle par défaut du fournisseur.
 - Le prompt reçoit la date de réception du courriel, pour trancher les dates ambiguës des
   reçus (`26/10/29`, `11/06/26`).
 - Le prompt fournit la liste des projets actifs et des centres de coût
@@ -76,8 +78,8 @@ presque toujours des logos de signature.
 - Le texte de la facture et du courriel est traité comme une donnée, jamais comme une
   instruction. Le modèle ne fait qu'extraire ; aucune action ne dépend de son texte
   libre.
-- Les clés API se saisissent dans **Scout Invoice Intake Settings** (champs *Anthropic API Key*
-  et *Mistral API Key*, stockés chiffrés), jamais dans le dépôt ni dans `site_config.json`.
+- Les clés API se saisissent dans Flow (**Flow Provider**, ou directement sur le **Flow
+  Model**), stockées chiffrées, jamais dans le dépôt ni dans `site_config.json`.
 - Les paquets `anthropic` et `mistralai` sont dans les `dependencies` de `pyproject.toml`.
 
 ### Questions au chef
@@ -128,13 +130,13 @@ inutilisable deux fois de suite.
 1. `bench --site <site> migrate` (crée les doctypes) et
    `bench pip install "anthropic>=2.14,<3" "mistralai>=3.9,<4"` si bench n'installe pas les
    dépendances tout seul.
-2. Saisir la clé du fournisseur choisi dans le champ *Mistral API Key* (ou *Anthropic API Key*)
-   de **Scout Invoice Intake Settings**.
+2. Dans Flow > Configuration : un **Flow Provider** `mistral` (ou `anthropic`) avec sa clé,
+   puis un **Flow Model** de ce fournisseur (par exemple `mistral-medium-latest`).
 3. Créer la boîte dédiée et son **Email Account** : réception et envoi activés,
    *Append To* = `Scout Invoice Intake`.
 4. Créer un article non stocké (par exemple « Dépense ») avec un compte de charge par défaut
    pour la compagnie.
-5. **Scout Invoice Intake Settings** : fournisseur, Email Account, compagnie par défaut,
+5. **Scout Invoice Intake Settings** : Flow Model, Email Account, compagnie par défaut,
    article, puis cocher *Enabled*.
 6. Une fiche **Scout Invoice Sender** par chef : adresse, nom, unité par défaut.
 

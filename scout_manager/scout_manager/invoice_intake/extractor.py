@@ -1,5 +1,8 @@
 """Read an invoice (PDF or photo) and the email thread around it with Claude or Mistral.
 
+The model and its API key come from a Flow Model (Frappe's AI settings, /desk/flow): its
+provider must be Anthropic or Mistral, each called with its own SDK.
+
 The model only extracts values. It picks projects, cost centers and suppliers from lists we
 give it, and the caller revalidates every pick against the database. Nothing it writes is
 executed or followed as an instruction.
@@ -14,20 +17,10 @@ from dataclasses import dataclass, field
 
 import frappe
 
-from scout_manager.scout_manager.config.names import (
-	DOCTYPE_INVOICE_INTAKE_SETTINGS,
-	INVOICE_INTAKE_API_KEY_CONFIG,
-	INVOICE_INTAKE_MISTRAL_KEY_CONFIG,
-)
-
-PROVIDER_CLAUDE = "Claude"
-PROVIDER_MISTRAL = "Mistral"
-DEFAULT_MODELS = {
-	PROVIDER_CLAUDE: "claude-opus-5-5",
-	# In the 2026-11-28 test on real receipts, medium read every total; small missed a receipt.
-	PROVIDER_MISTRAL: "mistral-medium-latest",
-}
-DEFAULT_MODEL = DEFAULT_MODELS[PROVIDER_CLAUDE]
+# Flow Provider names (LiteLLM's) of the two providers this module can call.
+PROVIDER_CLAUDE = "anthropic"
+PROVIDER_MISTRAL = "mistral"
+PROVIDERS = (PROVIDER_CLAUDE, PROVIDER_MISTRAL)
 
 # File types both providers read: PDFs as documents, the rest as images.
 MEDIA_TYPES = {
@@ -181,15 +174,58 @@ def _b64(content):
 	return base64.standard_b64encode(content).decode("ascii")
 
 
-def extract_invoice(files, thread, choices, model=None, provider=None, client=None, received_on=None):
-	"""Return the extraction as a dict matching EXTRACTION_SCHEMA."""
-	provider = provider or PROVIDER_CLAUDE
-	if provider == PROVIDER_CLAUDE:
+@dataclass
+class ModelChoice:
+	provider: str
+	model: str
+	api_key: str | None = None
+
+
+def model_provider(flow_model):
+	"""The provider of a Flow Model: its own field, else guessed from the model id as Flow does."""
+	doc = frappe.get_cached_doc("Flow Model", flow_model)
+	if doc.provider:
+		return doc.provider
+	prefix, _, rest = (doc.model_id or "").partition("/")
+	if rest:
+		return prefix
+	return (
+		PROVIDER_CLAUDE
+		if doc.model_id.startswith("claude")
+		else PROVIDER_MISTRAL
+		if "stral" in doc.model_id
+		else None
+	)
+
+
+def resolve_model(flow_model):
+	"""Provider, bare model id and API key of a Flow Model, the key from the model or its provider."""
+	from frappe.flow.lib.model import model_config
+
+	if not flow_model:
+		raise ExtractionError("Pick a Flow Model in Scout Invoice Intake Settings")
+	provider = model_provider(flow_model)
+	if provider not in PROVIDERS:
+		raise ExtractionError(f"Flow Model {flow_model} is not an Anthropic or Mistral model")
+	config = model_config(flow_model, check_permission=False)
+	if not config.get("api_key"):
+		raise ExtractionError(f"Flow Model {flow_model} has no API key: set one on it or its Flow Provider")
+	model = config["model"].removeprefix(f"{provider}/")
+	return ModelChoice(provider=provider, model=model, api_key=config["api_key"])
+
+
+def extract_invoice(files, thread, choices, flow_model=None, received_on=None, model=None, client=None):
+	"""Return the extraction as a dict matching EXTRACTION_SCHEMA.
+
+	`flow_model` names the Flow Model to call. Tests pass `model` (a ModelChoice) and a `client`.
+	"""
+	model = model or resolve_model(flow_model)
+	if model.provider == PROVIDER_CLAUDE:
 		result = _extract_with_claude(files, thread, choices, model, client, received_on)
-	elif provider == PROVIDER_MISTRAL:
+	elif model.provider == PROVIDER_MISTRAL:
 		result = _extract_with_mistral(files, thread, choices, model, client, received_on)
 	else:
-		raise ExtractionError(f"Unknown provider {provider}")
+		raise ExtractionError(f"Unknown provider {model.provider}")
 	return validate_extraction(result)
 
 
@@ -236,25 +272,16 @@ def build_user_content(files, thread, choices, received_on=None):
 	return blocks
 
 
-def get_api_key(fieldname):
-	"""The API key typed in the settings page, stored encrypted by Frappe."""
-	key = frappe.get_single(DOCTYPE_INVOICE_INTAKE_SETTINGS).get_password(fieldname, raise_exception=False)
-	if not key:
-		raise ExtractionError(f"Fill in {fieldname} in {DOCTYPE_INVOICE_INTAKE_SETTINGS}")
-	return key
-
-
-def get_client():
+def get_client(api_key):
 	import anthropic
 
-	api_key = get_api_key(INVOICE_INTAKE_API_KEY_CONFIG)
 	return anthropic.Anthropic(api_key=api_key)
 
 
 def _extract_with_claude(files, thread, choices, model, client, received_on=None):
-	client = client or get_client()
+	client = client or get_client(model.api_key)
 	response = client.beta.messages.create(
-		model=model or DEFAULT_MODELS[PROVIDER_CLAUDE],
+		model=model.model,
 		max_tokens=16000,
 		system=SYSTEM_PROMPT,
 		messages=[{"role": "user", "content": build_user_content(files, thread, choices, received_on)}],
@@ -305,10 +332,9 @@ def build_mistral_messages(files, thread, choices, received_on=None):
 	]
 
 
-def get_mistral_client():
+def get_mistral_client(api_key):
 	from mistralai.client import Mistral
 
-	api_key = get_api_key(INVOICE_INTAKE_MISTRAL_KEY_CONFIG)
 	return Mistral(api_key=api_key)
 
 
@@ -326,9 +352,9 @@ def _message_text(content):
 
 
 def _extract_with_mistral(files, thread, choices, model, client, received_on=None):
-	client = client or get_mistral_client()
+	client = client or get_mistral_client(model.api_key)
 	response = client.chat.complete(
-		model=model or DEFAULT_MODELS[PROVIDER_MISTRAL],
+		model=model.model,
 		messages=build_mistral_messages(files, thread, choices, received_on),
 		response_format={
 			"type": "json_schema",
