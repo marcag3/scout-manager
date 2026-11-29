@@ -11,6 +11,8 @@
   "column_break_settings",
   "provider",
   "model",
+  "anthropic_api_key",
+  "mistral_api_key",
   "max_follow_ups",
   "max_file_size_mb"
  ],
@@ -53,13 +55,27 @@
    "options": "Claude\nMistral",
    "default": "Claude",
    "reqd": 1,
-   "description": "Claude reads with anthropic_api_key, Mistral with mistral_api_key, both in site_config.json."
+   "description": "Claude reads with the Anthropic API Key, Mistral with the Mistral API Key."
   },
   {
    "fieldname": "model",
    "fieldtype": "Data",
    "label": "Model",
    "description": "Leave empty for the provider default (claude-opus-5-5 or mistral-small-latest)."
+  },
+  {
+   "fieldname": "anthropic_api_key",
+   "fieldtype": "Password",
+   "label": "Anthropic API Key",
+   "depends_on": "eval:doc.provider==\"Claude\"",
+   "description": "Stored encrypted."
+  },
+  {
+   "fieldname": "mistral_api_key",
+   "fieldtype": "Password",
+   "label": "Mistral API Key",
+   "depends_on": "eval:doc.provider==\"Mistral\"",
+   "description": "Stored encrypted."
   },
   {
    "fieldname": "max_follow_ups",

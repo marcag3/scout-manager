@@ -76,8 +76,8 @@ presque toujours des logos de signature.
 - Le texte de la facture et du courriel est traité comme une donnée, jamais comme une
   instruction. Le modèle ne fait qu'extraire ; aucune action ne dépend de son texte
   libre.
-- Les clés API sont dans `site_config.json` (`anthropic_api_key`, `mistral_api_key`),
-  jamais dans le dépôt.
+- Les clés API se saisissent dans **Scout Invoice Intake Settings** (champs *Anthropic API Key*
+  et *Mistral API Key*, stockés chiffrés), jamais dans le dépôt ni dans `site_config.json`.
 - Les paquets `anthropic` et `mistralai` sont dans les `dependencies` de `pyproject.toml`.
 
 ### Questions au chef
@@ -128,8 +128,8 @@ inutilisable deux fois de suite.
 1. `bench --site <site> migrate` (crée les doctypes) et
    `bench pip install "anthropic>=2.14,<3" "mistralai>=3.9,<4"` si bench n'installe pas les
    dépendances tout seul.
-2. Mettre la clé du fournisseur choisi dans `site_config.json` :
-   `bench --site <site> set-config mistral_api_key <clé>` (ou `anthropic_api_key`).
+2. Saisir la clé du fournisseur choisi dans le champ *Mistral API Key* (ou *Anthropic API Key*)
+   de **Scout Invoice Intake Settings**.
 3. Créer la boîte dédiée et son **Email Account** : réception et envoi activés,
    *Append To* = `Scout Invoice Intake`.
 4. Créer un article non stocké (par exemple « Dépense ») avec un compte de charge par défaut

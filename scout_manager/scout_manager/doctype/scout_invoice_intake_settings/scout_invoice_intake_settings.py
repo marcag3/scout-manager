@@ -14,12 +14,14 @@ class ScoutInvoiceIntakeSettings(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		anthropic_api_key: DF.Password | None
 		default_company: DF.Link | None
 		email_account: DF.Link | None
 		enabled: DF.Check
 		expense_item: DF.Link | None
 		max_file_size_mb: DF.Int
 		max_follow_ups: DF.Int
+		mistral_api_key: DF.Password | None
 		model: DF.Data | None
 		provider: DF.Literal["Claude", "Mistral"]
 	# end: auto-generated types

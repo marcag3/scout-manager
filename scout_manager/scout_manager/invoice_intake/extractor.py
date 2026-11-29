@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import frappe
 
 from scout_manager.scout_manager.config.names import (
+	DOCTYPE_INVOICE_INTAKE_SETTINGS,
 	INVOICE_INTAKE_API_KEY_CONFIG,
 	INVOICE_INTAKE_MISTRAL_KEY_CONFIG,
 )
@@ -235,12 +236,18 @@ def build_user_content(files, thread, choices, received_on=None):
 	return blocks
 
 
+def get_api_key(fieldname):
+	"""The API key typed in the settings page, stored encrypted by Frappe."""
+	key = frappe.get_single(DOCTYPE_INVOICE_INTAKE_SETTINGS).get_password(fieldname, raise_exception=False)
+	if not key:
+		raise ExtractionError(f"Fill in {fieldname} in {DOCTYPE_INVOICE_INTAKE_SETTINGS}")
+	return key
+
+
 def get_client():
 	import anthropic
 
-	api_key = frappe.conf.get(INVOICE_INTAKE_API_KEY_CONFIG)
-	if not api_key:
-		raise ExtractionError(f"{INVOICE_INTAKE_API_KEY_CONFIG} is not set in site_config.json")
+	api_key = get_api_key(INVOICE_INTAKE_API_KEY_CONFIG)
 	return anthropic.Anthropic(api_key=api_key)
 
 
@@ -301,9 +308,7 @@ def build_mistral_messages(files, thread, choices, received_on=None):
 def get_mistral_client():
 	from mistralai.client import Mistral
 
-	api_key = frappe.conf.get(INVOICE_INTAKE_MISTRAL_KEY_CONFIG)
-	if not api_key:
-		raise ExtractionError(f"{INVOICE_INTAKE_MISTRAL_KEY_CONFIG} is not set in site_config.json")
+	api_key = get_api_key(INVOICE_INTAKE_MISTRAL_KEY_CONFIG)
 	return Mistral(api_key=api_key)
 
 

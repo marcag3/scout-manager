@@ -123,6 +123,6 @@ FRENCH_ASSET_RENAMES = (
 DOCTYPE_INVOICE_INTAKE = "Scout Invoice Intake"
 DOCTYPE_INVOICE_SENDER = "Scout Invoice Sender"
 DOCTYPE_INVOICE_INTAKE_SETTINGS = "Scout Invoice Intake Settings"
-# site_config.json keys holding the API keys; never stored in the database or the repo.
+# Password fields of the settings holding the API keys (stored encrypted, never in the repo).
 INVOICE_INTAKE_API_KEY_CONFIG = "anthropic_api_key"
 INVOICE_INTAKE_MISTRAL_KEY_CONFIG = "mistral_api_key"
