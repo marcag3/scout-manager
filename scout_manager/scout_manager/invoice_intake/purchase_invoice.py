@@ -3,6 +3,7 @@
 from email.utils import parseaddr
 
 import frappe
+from erpnext.accounts.party import get_due_date_from_template
 from frappe import _
 from frappe.utils import cstr, flt, fmt_money
 
@@ -129,6 +130,11 @@ def build_purchase_invoice(intake, settings):
 			},
 		)
 	pi.set_missing_values()
+	if pi.bill_date and pi.payment_terms_template:
+		# set_missing_values counts the terms from today, but ERPNext caps the due date at the
+		# terms counted from the receipt date: a receipt older than the terms would not save.
+		pi.due_date = get_due_date_from_template(pi.payment_terms_template, pi.posting_date, pi.bill_date)
+		pi.set("payment_schedule", [])
 	pi.set("taxes", [])
 	pi.taxes_and_charges = settings.taxes_and_charges or None
 	if settings.taxes_and_charges:

@@ -584,6 +584,34 @@ class TestInvoiceIntake(IntegrationTestCase):
 		self.assertEqual(len(fake.calls), 2)
 		self.assertEqual(len(self.sent), 1)
 
+	def test_old_receipt_with_company_payment_terms(self):
+		"""A receipt older than the company's payment terms still makes a draft."""
+		if not frappe.db.exists("Payment Terms Template", "_Test Intake 30 days"):
+			frappe.get_doc(
+				{
+					"doctype": "Payment Terms Template",
+					"template_name": "_Test Intake 30 days",
+					"terms": [
+						{
+							"invoice_portion": 100,
+							"due_date_based_on": "Day(s) after invoice date",
+							"credit_days": 30,
+						}
+					],
+				}
+			).insert()
+		previous = frappe.db.get_value("Company", self.company, "payment_terms")
+		frappe.db.set_value("Company", self.company, "payment_terms", "_Test Intake 30 days")
+		self.addCleanup(frappe.db.set_value, "Company", self.company, "payment_terms", previous)
+		bill_date = frappe.utils.add_months(frappe.utils.today(), -5)
+		intake = self.process(self.make_intake(), FakeExtractor(self.extraction(bill_date=bill_date)))
+
+		self.assertEqual(intake.status, "Created", intake.review_reason or intake.error)
+		due_date = frappe.db.get_value("Purchase Invoice", intake.purchase_invoice, "due_date")
+		self.assertEqual(
+			frappe.utils.getdate(due_date), frappe.utils.getdate(frappe.utils.add_days(bill_date, 30))
+		)
+
 	def test_store_alone_when_items_not_read(self):
 		intake = self.process(self.make_intake(), FakeExtractor(self.extraction(description="")))
 		pi = frappe.get_doc("Purchase Invoice", intake.purchase_invoice)
