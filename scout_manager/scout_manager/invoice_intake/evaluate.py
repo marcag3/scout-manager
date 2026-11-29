@@ -126,7 +126,7 @@ def read_folder(folder, flow_model, company=None):
 		else:
 			entry = {"file": file_name, "seconds": round(time.monotonic() - started, 1), **read}
 			print(
-				f"{file_name}: {read['supplier_name']} | supplier match {read['supplier']} | "
+				f"{file_name}: {read['supplier_name']} | project {read['project']} | "
 				f"{read['bill_date']} | no {read['bill_no']} | total {read['grand_total']} "
 				f"(TPS {read['gst_amount']}, TVQ {read['qst_amount']}) | {read['description']} | "
 				f"{entry['seconds']}s" + (f" | notes: {read['notes']}" if read["notes"] else "")
@@ -175,14 +175,11 @@ def compare(flow_model, limit=5, company=None):
 				and abs(flt(read["grand_total"]) - flt(row.grand_total)) < 0.01,
 				"date": {"read": read["bill_date"], "recorded": str(row.bill_date or row.posting_date)},
 				"date_ok": _same_date(read["bill_date"], row.bill_date or row.posting_date),
-				"supplier": {
-					"read": read["supplier"],
-					"as_printed": read["supplier_name"],
-					"recorded": row.supplier,
-				},
-				"supplier_ok": read["supplier"] == row.supplier,
+				"store": read["supplier_name"],
 				"bill_no": {"read": read["bill_no"], "recorded": row.bill_no},
 				"project": {"read": read["project"], "recorded": row.project},
+				# Without the leader's email, only a project printed on the invoice can be read.
+				"project_ok": read["project"] == row.project,
 				"cost_center": {"read": read["cost_center"], "recorded": row.cost_center},
 				"gst": read["gst_amount"],
 				"qst": read["qst_amount"],
@@ -195,8 +192,8 @@ def compare(flow_model, limit=5, company=None):
 			f"{row.name}: total {'OK' if entry['total_ok'] else 'NO'} "
 			f"({read['grand_total']} vs {flt(row.grand_total)}), "
 			f"date {'OK' if entry['date_ok'] else 'NO'}, "
-			f"supplier {'OK' if entry['supplier_ok'] else 'NO'} "
-			f"({read['supplier'] or read['supplier_name']} vs {row.supplier}), {entry['seconds']}s"
+			f"project {'OK' if entry['project_ok'] else 'NO'} "
+			f"({read['project']} vs {row.project}), {entry['seconds']}s"
 		)
 
 	done = [entry for entry in results if "error" not in entry]
@@ -206,7 +203,7 @@ def compare(flow_model, limit=5, company=None):
 		"errors": len(results) - len(done),
 		"total_ok": sum(1 for entry in done if entry["total_ok"]),
 		"date_ok": sum(1 for entry in done if entry["date_ok"]),
-		"supplier_ok": sum(1 for entry in done if entry["supplier_ok"]),
+		"project_ok": sum(1 for entry in done if entry["project_ok"]),
 	}
 	print(json.dumps(summary, ensure_ascii=False))
 

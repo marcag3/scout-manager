@@ -12,3 +12,4 @@ scout_manager.patches.v1_0.fix_argent_disponible_widget
 scout_manager.patches.v1_0.verify_site_customizations
 scout_manager.patches.v1_0.migrate_bank_import_config
 scout_manager.patches.v1_0.remove_cost_center_server_script
+scout_manager.patches.v1_0.invoice_intake_submitted_by_supplier

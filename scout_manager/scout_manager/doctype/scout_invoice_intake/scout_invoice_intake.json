@@ -67,7 +67,8 @@
    "fieldname": "submitted_by",
    "fieldtype": "Link",
    "label": "Submitted By",
-   "options": "Scout Invoice Sender",
+   "options": "Supplier",
+   "description": "The Supplier whose contact email sent the invoice: the leader who is paid back.",
    "read_only": 1
   },
   {
@@ -239,7 +240,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-28 16:00:00.000000",
+ "modified": "2026-11-29 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Scout Manager",
  "name": "Scout Invoice Intake",

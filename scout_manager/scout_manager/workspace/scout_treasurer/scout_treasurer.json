@@ -195,7 +195,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Invoices by Email",
-   "link_count": 3,
+   "link_count": 2,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -206,16 +206,6 @@
    "label": "Scout Invoice Intake",
    "link_count": 0,
    "link_to": "Scout Invoice Intake",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Scout Invoice Sender",
-   "link_count": 0,
-   "link_to": "Scout Invoice Sender",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"

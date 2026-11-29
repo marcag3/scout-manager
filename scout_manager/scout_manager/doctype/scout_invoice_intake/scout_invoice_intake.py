@@ -60,7 +60,11 @@ class ScoutInvoiceIntake(Document):
 		if locked.purchase_invoice:
 			frappe.throw(_("Purchase Invoice {0} already exists").format(locked.purchase_invoice))
 		if locked.status == "Rejected":
-			frappe.throw(_("This email came from an unknown sender. Add the sender first, then reprocess."))
+			frappe.throw(
+				_(
+					"This email came from an unknown address. Add it to the leader's Supplier contact, then reprocess."
+				)
+			)
 
 		self.purchase_invoice = create_purchase_invoice(self, get_settings())
 		self.status = "Created"

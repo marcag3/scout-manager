@@ -9,13 +9,17 @@ from frappe.tests import IntegrationTestCase
 from scout_manager.scout_manager.config.names import (
 	DOCTYPE_INVOICE_INTAKE,
 	DOCTYPE_INVOICE_INTAKE_SETTINGS,
-	DOCTYPE_INVOICE_SENDER,
+	GROUP_COST_CENTER_FIELD,
+	PROJECT_KEYWORDS_FIELD,
 )
 from scout_manager.scout_manager.invoice_intake import extractor, processor
 from scout_manager.scout_manager.utils.cost_centers import get_unit_cost_centers
 
 SENDER_EMAIL = "chef.intake@example.com"
-SUPPLIER = "_Test Intake Supplier"
+SUPPLIER = "_Test Intake Chef"
+OTHER_SUPPLIER = "_Test Intake Other Chef"
+SUPPLIER_GROUP = "_Test Intake Leaders"
+SHARED_EMAIL = "shared.intake@example.com"
 ITEM = "_Test Intake Expense"
 PROJECT_NAME = "_Test Intake Camp"
 
@@ -63,9 +67,8 @@ class TestInvoiceIntake(IntegrationTestCase):
 		self.company = frappe.get_all("Company", pluck="name", order_by="creation asc")[0]
 		self.cost_center = get_unit_cost_centers(self.company)[0]["name"]
 		self.project = self._ensure_project()
-		self._ensure_supplier()
+		self._ensure_suppliers()
 		self._ensure_item()
-		self.sender = self._ensure_sender()
 		self._ensure_fiscal_year()
 
 		for field, value in {
@@ -114,16 +117,38 @@ class TestInvoiceIntake(IntegrationTestCase):
 			.name
 		)
 
-	def _ensure_supplier(self):
-		if not frappe.db.exists("Supplier", SUPPLIER):
+	def _ensure_suppliers(self):
+		"""Two leaders: SENDER_EMAIL is on the first one's contact, SHARED_EMAIL on both."""
+		if not frappe.db.exists("Supplier Group", SUPPLIER_GROUP):
+			frappe.get_doc(
+				{
+					"doctype": "Supplier Group",
+					"supplier_group_name": SUPPLIER_GROUP,
+					"parent_supplier_group": frappe.get_all(
+						"Supplier Group", filters={"is_group": 1}, pluck="name"
+					)[0],
+				}
+			).insert()
+		frappe.db.set_value("Supplier Group", SUPPLIER_GROUP, GROUP_COST_CENTER_FIELD, self.cost_center)
+		for supplier, emails in ((SUPPLIER, (SENDER_EMAIL, SHARED_EMAIL)), (OTHER_SUPPLIER, (SHARED_EMAIL,))):
+			if frappe.db.exists("Supplier", supplier):
+				continue
 			frappe.get_doc(
 				{
 					"doctype": "Supplier",
-					"supplier_name": SUPPLIER,
-					"supplier_group": frappe.get_all("Supplier Group", filters={"is_group": 0}, pluck="name")[
-						0
+					"supplier_name": supplier,
+					"supplier_type": "Individual",
+					"supplier_group": SUPPLIER_GROUP,
+				}
+			).insert()
+			frappe.get_doc(
+				{
+					"doctype": "Contact",
+					"first_name": supplier,
+					"email_ids": [
+						{"email_id": email, "is_primary": index == 0} for index, email in enumerate(emails)
 					],
-					"tax_id": "123456789RT0001",
+					"links": [{"link_doctype": "Supplier", "link_name": supplier}],
 				}
 			).insert()
 
@@ -163,19 +188,6 @@ class TestInvoiceIntake(IntegrationTestCase):
 				"companies": [{"company": self.company}],
 			}
 		).insert()
-
-	def _ensure_sender(self):
-		if not frappe.db.exists(DOCTYPE_INVOICE_SENDER, SENDER_EMAIL):
-			frappe.get_doc(
-				{
-					"doctype": DOCTYPE_INVOICE_SENDER,
-					"email": SENDER_EMAIL,
-					"full_name": "Chef Test",
-					"company": self.company,
-					"default_cost_center": self.cost_center,
-				}
-			).insert()
-		return frappe.get_doc(DOCTYPE_INVOICE_SENDER, SENDER_EMAIL)
 
 	def make_intake(self, sender=SENDER_EMAIL, attach=True):
 		intake = frappe.get_doc(
@@ -224,7 +236,6 @@ class TestInvoiceIntake(IntegrationTestCase):
 			"is_invoice": True,
 			"supplier_name": SUPPLIER,
 			"supplier_tax_id": "123456789RT0001",
-			"supplier": SUPPLIER,
 			"bill_no": f"T-{frappe.generate_hash(length=8)}",
 			"bill_date": "2026-11-20",
 			"currency": "CAD",
@@ -272,9 +283,18 @@ class TestInvoiceIntake(IntegrationTestCase):
 		)
 		self.assertEqual(intake.gst_amount, 5.0)
 		self.assertEqual(intake.qst_amount, 9.98)
+		self.assertEqual(intake.submitted_by, SUPPLIER)
 		self.assertEqual(len(self.sent), 1)
 		self.assertIn("approbation", self.sent[0])
+		self.assertIn(f"Projet : {PROJECT_NAME}", self.sent[0])
+		self.assertIn("mal classé", self.sent[0])
 		self.assertEqual(fake.calls[0].files[0].media_type, "application/pdf")
+
+	def test_sender_email_in_capitals_finds_supplier(self):
+		fake = FakeExtractor(self.extraction())
+		intake = self.process(self.make_intake(sender=SENDER_EMAIL.upper()), fake)
+
+		self.assertEqual(intake.supplier, SUPPLIER)
 
 	def test_model_setting_reaches_extractor(self):
 		model = make_flow_model("mistral/mistral-medium-latest")
@@ -295,6 +315,9 @@ class TestInvoiceIntake(IntegrationTestCase):
 		self.assertEqual(intake.follow_up_count, 1)
 		self.assertIn("pas dans la liste", self.sent[0])
 		self.assertIn(PROJECT_NAME, self.sent[0])
+		# The unit already read is shown, so the leader can correct it.
+		self.assertIn("Je l'ai classée ainsi", self.sent[0])
+		self.assertIn("mal classé", self.sent[0])
 
 		self.receive(intake, "projet 1")
 		intake = self.process(name, fake)
@@ -313,7 +336,6 @@ class TestInvoiceIntake(IntegrationTestCase):
 		self.assertEqual(len(self.alerts), 1)
 
 		intake.project = self.project
-		intake.supplier = SUPPLIER
 		intake.save()
 		self.assertIsNone(intake.project_to_create)
 		self.assertTrue(intake.create_purchase_invoice())
@@ -348,29 +370,34 @@ class TestInvoiceIntake(IntegrationTestCase):
 		self.assertEqual(len(self.sent), 2)
 		self.assertEqual(len(self.alerts), 1)
 
-	def test_cost_center_defaults_to_sender_unit(self):
+	def test_cost_center_defaults_to_supplier_group_unit(self):
 		fake = FakeExtractor(self.extraction(cost_center=None))
 		intake = self.process(self.make_intake(), fake)
 
-		self.assertEqual(intake.cost_center, self.sender.default_cost_center)
+		self.assertEqual(intake.cost_center, self.cost_center)
 
-	def test_unknown_supplier_goes_to_treasurer(self):
-		fake = FakeExtractor(
-			self.extraction(supplier=None, supplier_name="Quincaillerie Inconnue", supplier_tax_id="999")
-		)
-		intake = self.process(self.make_intake(), fake)
+	def test_address_of_several_suppliers_goes_to_treasurer(self):
+		fake = FakeExtractor(self.extraction())
+		intake = self.process(self.make_intake(sender=SHARED_EMAIL), fake)
 
 		self.assertEqual(intake.status, "Needs Review")
-		self.assertIn("Quincaillerie Inconnue", intake.review_reason)
+		self.assertIn(OTHER_SUPPLIER, intake.review_reason)
+		self.assertIsNone(intake.supplier)
 		self.assertIsNone(intake.purchase_invoice)
 		self.assertEqual(len(self.alerts), 1)
-		self.assertEqual(self.sent, [])
+
+	def test_disabled_supplier_is_rejected(self):
+		frappe.db.set_value("Supplier", SUPPLIER, "disabled", 1)
+		self.addCleanup(frappe.db.set_value, "Supplier", SUPPLIER, "disabled", 0)
+		intake = self.process(self.make_intake(), FakeExtractor())
+
+		self.assertEqual(intake.status, "Rejected")
 
 	def test_invented_picks_are_dropped(self):
-		fake = FakeExtractor(self.extraction(supplier="Not A Supplier", project="PROJ-DOES-NOT-EXIST"))
+		fake = FakeExtractor(self.extraction(project="PROJ-DOES-NOT-EXIST"))
 		intake = self.process(self.make_intake(), fake)
 
-		self.assertIsNone(intake.supplier)
+		self.assertEqual(intake.supplier, SUPPLIER)
 		self.assertIsNone(intake.project)
 		self.assertEqual(intake.status, "Awaiting Info")
 
@@ -448,9 +475,50 @@ class TestInvoiceIntake(IntegrationTestCase):
 			"Choisis :\n1. Camp 2026\n2. Souper & danse",
 		)
 
+	def test_project_keywords_reach_the_model(self):
+		frappe.db.set_value("Project", self.project, PROJECT_KEYWORDS_FIELD, "matériel de réunion")
+		projects = processor.load_choices(self.company).projects
+
+		self.assertIn(
+			{"name": self.project, "project_name": PROJECT_NAME, "keywords": "matériel de réunion"}, projects
+		)
+		self.assertIn("matériel de réunion", extractor.context_text([], extractor.Choices(projects=projects)))
+
+	def test_correction_after_creation_moves_draft_purchase_invoice(self):
+		other_project = frappe.get_doc(
+			{
+				"doctype": "Project",
+				"project_name": f"_Test Intake {frappe.generate_hash(length=6)}",
+				"company": self.company,
+			}
+		).insert()
+		name = self.make_intake()
+		fake = FakeExtractor(self.extraction(), self.extraction(project=other_project.name))
+		intake = self.process(name, fake)
+		self.assertEqual(intake.status, "Created")
+
+		self.receive(intake, f"Non, c'est pour {other_project.project_name}")
+		intake = self.process(name, fake)
+
+		self.assertEqual(intake.project, other_project.name)
+		pi = frappe.get_doc("Purchase Invoice", intake.purchase_invoice)
+		self.assertEqual(pi.project, other_project.name)
+		self.assertEqual(pi.items[0].project, other_project.name)
+		self.assertIn("corrigé", self.sent[-1])
+
+	def test_reply_after_creation_without_change_sends_nothing(self):
+		name = self.make_intake()
+		fake = FakeExtractor(self.extraction(), self.extraction())
+		intake = self.process(name, fake)
+		self.receive(intake, "Merci!")
+		self.process(name, fake)
+
+		self.assertEqual(len(fake.calls), 2)
+		self.assertEqual(len(self.sent), 1)
+
 	def test_treasurer_creates_invoice_after_setting_supplier(self):
-		fake = FakeExtractor(self.extraction(supplier=None, supplier_name="Nouveau Fournisseur"))
-		intake = self.process(self.make_intake(), fake)
+		fake = FakeExtractor(self.extraction())
+		intake = self.process(self.make_intake(sender=SHARED_EMAIL), fake)
 		self.assertEqual(intake.status, "Needs Review")
 
 		intake.supplier = SUPPLIER
@@ -465,7 +533,6 @@ FULL_EXTRACTION = {
 	"is_invoice": True,
 	"supplier_name": "Épicerie",
 	"supplier_tax_id": None,
-	"supplier": None,
 	"bill_no": "42",
 	"bill_date": "2026-11-20",
 	"currency": "CAD",

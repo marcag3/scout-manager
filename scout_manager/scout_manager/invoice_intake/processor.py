@@ -11,10 +11,11 @@ import re
 import frappe
 from frappe.utils import add_days, add_to_date, cstr, flt, getdate, now_datetime, strip_html_tags
 
+from scout_manager.scout_manager.accounting.cost_center import get_cost_center_for_party
 from scout_manager.scout_manager.config.names import (
 	DOCTYPE_INVOICE_INTAKE,
 	DOCTYPE_INVOICE_INTAKE_SETTINGS,
-	DOCTYPE_INVOICE_SENDER,
+	PROJECT_KEYWORDS_FIELD,
 )
 from scout_manager.scout_manager.invoice_intake import messages
 from scout_manager.scout_manager.invoice_intake.extractor import (
@@ -37,7 +38,6 @@ OPEN_STATUSES = ("Received", "Awaiting Info", "Error")
 MAX_FILES = 5
 # Inline images below this size are almost always email signatures and logos.
 MIN_IMAGE_BYTES = 20 * 1024
-MAX_SUPPLIERS_IN_PROMPT = 500
 STALE_AFTER_DAYS = 7
 # A run waits on the intake row lock while another run calls the model: try again a few times.
 MAX_LOCK_RETRIES = 5
@@ -97,12 +97,16 @@ def process_intake(intake, force=False, extractor=None, attempt=0, job_key=None)
 			frappe.log_error(title=f"Scout Invoice Intake {intake}: lock timeout")
 		return
 
+	latest = _latest_received_communication(doc.name)
 	if doc.purchase_invoice:
+		if latest and latest != doc.last_processed_communication:
+			doc.last_processed_communication = latest
+			_read_reply_after_creation(doc, settings, extractor or extract_invoice)
+			doc.save(ignore_permissions=True)
 		return
 	if doc.status not in OPEN_STATUSES and not force:
 		return
 
-	latest = _latest_received_communication(doc.name)
 	if latest and latest == doc.last_processed_communication and not force:
 		return
 	previous_status = doc.status
@@ -132,19 +136,17 @@ def _process(doc, settings, extractor):
 	doc.review_reason = None
 	doc.missing_fields = None
 
-	sender = _resolve_sender(doc)
-	if not sender:
-		# No reply: an unknown address gets nothing back (spam, spoofing).
+	suppliers = find_sender_suppliers(doc.sender)
+	if not suppliers:
+		# No reply: an address no supplier carries gets nothing back (spam, spoofing).
 		doc.status = "Rejected"
-		doc.review_reason = "Unknown or disabled sender"
+		doc.review_reason = "Unknown sender: no enabled Supplier has this email"
 		return
-	doc.submitted_by = sender.name
-	doc.company = (
-		doc.company
-		or sender.company
-		or settings.default_company
-		or frappe.defaults.get_global_default("company")
-	)
+	# The supplier is the leader who is paid back, not the store on the receipt. An address
+	# several suppliers share is left for the treasurer to settle (review_reasons).
+	doc.submitted_by = suppliers[0] if len(suppliers) == 1 else None
+	doc.supplier = doc.supplier or doc.submitted_by
+	doc.company = doc.company or settings.default_company or frappe.defaults.get_global_default("company")
 
 	files = load_invoice_files(doc.name, settings)
 	if not files:
@@ -164,7 +166,7 @@ def _process(doc, settings, extractor):
 		flow_model=settings.model or None,
 		received_on=_first_received_date(doc.name),
 	)
-	apply_extraction(doc, result, choices, sender)
+	apply_extraction(doc, result, choices)
 
 	if not result.get("is_invoice"):
 		_needs_review(doc, "The attachment does not look like an invoice")
@@ -196,16 +198,58 @@ def _process(doc, settings, extractor):
 
 	doc.purchase_invoice = create_purchase_invoice(doc, settings, ignore_permissions=True)
 	doc.status = "Created"
-	messages.confirm_received(doc, settings)
+	messages.confirm_received(doc, settings, choices)
+
+
+def _read_reply_after_creation(doc, settings, extractor):
+	"""The confirmation asks the leader to say so when the unit or project is wrong.
+
+	A correction moves a draft Purchase Invoice to the new unit or project. Once the treasurer
+	has submitted it, the treasurer is told instead.
+	"""
+	frappe.db.savepoint("scout_invoice_intake_reply")
+	try:
+		choices = load_choices(doc.company)
+		result = extractor(
+			load_invoice_files(doc.name, settings),
+			load_thread(doc.name),
+			choices,
+			flow_model=settings.model or None,
+			received_on=_first_received_date(doc.name),
+		)
+		project = _pick(result.get("project"), choices.projects) or doc.project
+		cost_center = _pick(result.get("cost_center"), choices.cost_centers) or doc.cost_center
+		if (project, cost_center) == (doc.project, doc.cost_center):
+			return
+		pi = frappe.get_doc("Purchase Invoice", doc.purchase_invoice)
+		if pi.docstatus != 0:
+			messages.notify_treasurer(
+				doc,
+				f"Correction asked after approval of {pi.name}: project {project}, cost center {cost_center}",
+			)
+			return
+		pi.project, pi.cost_center = project, cost_center
+		for item in pi.items:
+			item.project, item.cost_center = project, cost_center
+		pi.flags.ignore_permissions = True
+		pi.save()
+		doc.project, doc.cost_center = project, cost_center
+		messages.confirm_received(doc, settings, choices, corrected=True)
+	except Exception:
+		frappe.db.rollback(save_point="scout_invoice_intake_reply")
+		frappe.log_error(title=f"Scout Invoice Intake {doc.name}: reply after creation")
+		messages.notify_treasurer(doc, "The leader answered after the Purchase Invoice was created")
 
 
 def review_reasons(doc):
 	"""Why the treasurer must look before a Purchase Invoice can be created."""
 	reasons = []
 	if not doc.supplier:
+		suppliers = find_sender_suppliers(doc.sender)
 		reasons.append(
-			f"Unknown supplier: {doc.supplier_name_raw or '?'}"
-			+ (f" ({doc.supplier_tax_id_raw})" if doc.supplier_tax_id_raw else "")
+			f"Several suppliers have this email: {', '.join(suppliers)}"
+			if len(suppliers) > 1
+			else "No supplier set"
 		)
 	if flt(doc.grand_total) <= 0:
 		reasons.append("Total not read or not positive")
@@ -220,16 +264,11 @@ def review_reasons(doc):
 	return reasons
 
 
-def apply_extraction(doc, result, choices, sender):
+def apply_extraction(doc, result, choices):
 	"""Copy the model's values onto the intake, keeping only picks that exist."""
 	previous_notes = cstr(json.loads(doc.extracted_json or "{}").get("notes")).strip()
 	doc.extracted_json = json.dumps(result, ensure_ascii=False, indent=1, sort_keys=True)
 
-	def pick(value, options):
-		names = {option["name"] for option in options}
-		return value if value in names else None
-
-	doc.supplier = pick(result.get("supplier"), choices.suppliers)
 	doc.supplier_name_raw = cstr(result.get("supplier_name"))[:140] or None
 	doc.supplier_tax_id_raw = cstr(result.get("supplier_tax_id"))[:140] or None
 	doc.bill_no = cstr(result.get("bill_no"))[:140] or None
@@ -240,16 +279,20 @@ def apply_extraction(doc, result, choices, sender):
 	doc.gst_amount = flt(result.get("gst_amount")) or None
 	doc.qst_amount = flt(result.get("qst_amount")) or None
 	doc.description = cstr(result.get("description"))[:500] or None
-	doc.project = pick(result.get("project"), choices.projects)
+	doc.project = _pick(result.get("project"), choices.projects)
 	doc.project_to_create = None if doc.project else cstr(result.get("project_to_create"))[:140] or None
-	doc.cost_center = pick(result.get("cost_center"), choices.cost_centers) or (
-		sender.default_cost_center
-		if any(option["name"] == sender.default_cost_center for option in choices.cost_centers)
-		else None
+	# Without a unit in the emails, the unit of the leader's Supplier Group.
+	doc.cost_center = _pick(result.get("cost_center"), choices.cost_centers) or _pick(
+		get_cost_center_for_party("Supplier", doc.supplier), choices.cost_centers
 	)
 	notes = cstr(result.get("notes")).strip()
 	if notes and notes != previous_notes:
 		doc.add_comment("Comment", text=frappe.utils.escape_html(f"Lecture automatique : {notes}"))
+
+
+def _pick(value, options):
+	"""The value when it names one of the options, else None: the model's picks are not trusted."""
+	return value if value in {option["name"] for option in options} else None
 
 
 def _safe_date(value):
@@ -271,12 +314,23 @@ def _follow_ups_left(doc, settings):
 	return (doc.follow_up_count or 0) < (settings.max_follow_ups or 0)
 
 
-def _resolve_sender(doc):
-	email = cstr(doc.sender).strip().lower()
+def find_sender_suppliers(email):
+	"""Enabled Suppliers that carry this address: on a linked Contact, or as their own email."""
+	email = cstr(email).strip().lower()
 	if not email:
-		return None
-	name = frappe.db.get_value(DOCTYPE_INVOICE_SENDER, {"email": email, "enabled": 1}, "name")
-	return frappe.get_doc(DOCTYPE_INVOICE_SENDER, name) if name else None
+		return []
+	contacts = frappe.get_all(
+		"Contact Email", filters={"email_id": email, "parenttype": "Contact"}, pluck="parent"
+	)
+	names = frappe.get_all("Supplier", filters={"email_id": email}, pluck="name")
+	if contacts:
+		names += frappe.get_all(
+			"Dynamic Link",
+			filters={"parenttype": "Contact", "parent": ["in", contacts], "link_doctype": "Supplier"},
+			pluck="link_name",
+		)
+	enabled = set(frappe.get_all("Supplier", filters={"name": ["in", names], "disabled": 0}, pluck="name"))
+	return sorted(enabled)
 
 
 def _first_received_date(intake):
@@ -363,24 +417,23 @@ def load_choices(company):
 	projects = frappe.get_all(
 		"Project",
 		filters={"company": company, "status": "Open", "is_active": "Yes"},
-		fields=["name", "project_name"],
+		fields=["name", "project_name", PROJECT_KEYWORDS_FIELD],
 		order_by="project_name asc",
 	)
 	cost_centers = [
 		{"name": unit["name"], "cost_center_name": unit["cost_center_name"]}
 		for unit in get_unit_cost_centers(company)
 	]
-	suppliers = frappe.get_all(
-		"Supplier",
-		filters={"disabled": 0},
-		fields=["name", "supplier_name", "tax_id"],
-		order_by="modified desc",
-		limit=MAX_SUPPLIERS_IN_PROMPT,
-	)
 	return Choices(
-		projects=[dict(row) for row in projects],
+		projects=[
+			{
+				"name": row.name,
+				"project_name": row.project_name,
+				**({"keywords": row.get(PROJECT_KEYWORDS_FIELD)} if row.get(PROJECT_KEYWORDS_FIELD) else {}),
+			}
+			for row in projects
+		],
 		cost_centers=cost_centers,
-		suppliers=[{key: value for key, value in row.items() if value} for row in suppliers],
 	)
 
 

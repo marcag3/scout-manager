@@ -3,18 +3,38 @@
 import frappe
 from frappe.utils import escape_html, fmt_money
 
-from scout_manager.scout_manager.config.names import (
-	DOCTYPE_INVOICE_INTAKE,
-	DOCTYPE_INVOICE_SENDER,
-	ROLE_SCOUT_TREASURER,
-)
+from scout_manager.scout_manager.config.names import DOCTYPE_INVOICE_INTAKE, ROLE_SCOUT_TREASURER
 
 TREASURER_ROLES = (ROLE_SCOUT_TREASURER, "Accounts Manager")
 
 
-def _first_name(intake):
-	full_name = frappe.db.get_value(DOCTYPE_INVOICE_SENDER, intake.submitted_by, "full_name") or ""
-	return full_name.split(" ")[0] if full_name else ""
+CORRECTION_LINE = "Si c'est mal classé, réponds à ce courriel avec le bon projet ou la bonne unité."
+
+
+def _greeting(intake):
+	"""Bonjour and the leader's first name; a business supplier gets no name."""
+	supplier = intake.submitted_by and frappe.db.get_value(
+		"Supplier", intake.submitted_by, ["supplier_name", "supplier_type"], as_dict=True
+	)
+	if supplier and supplier.supplier_type == "Individual" and supplier.supplier_name:
+		return f"Bonjour {escape_html(supplier.supplier_name.split(' ')[0])},"
+	return "Bonjour,"
+
+
+def _label(options, name, label_key):
+	return next((option[label_key] for option in options if option["name"] == name), name)
+
+
+def _classification(intake, choices):
+	"""The unit and project the invoice is filed under, the unknown one left out."""
+	lines = []
+	if intake.cost_center:
+		lines.append(
+			f"Unité : {escape_html(_label(choices.cost_centers, intake.cost_center, 'cost_center_name'))}"
+		)
+	if intake.project:
+		lines.append(f"Projet : {escape_html(_label(choices.projects, intake.project, 'project_name'))}")
+	return "<br>".join(lines)
 
 
 def _numbered(options, label_key):
@@ -66,11 +86,13 @@ def _send(intake, settings, body_html):
 
 
 def ask_for_context(intake, settings, missing, choices):
-	greeting = f"Bonjour {escape_html(_first_name(intake))}," if _first_name(intake) else "Bonjour,"
 	sections = [
-		greeting,
+		_greeting(intake),
 		f"J'ai bien reçu ta facture {_invoice_summary(intake)}. Pour la classer, il me manque une information.",
 	]
+	classification = _classification(intake, choices)
+	if classification:
+		sections.append(f"Je l'ai classée ainsi :<br>{classification}<br>{CORRECTION_LINE}")
 	if "project" in missing:
 		sections.append(
 			"<b>Projet</b> — réponds avec le numéro :<br>"
@@ -88,13 +110,12 @@ def ask_for_context(intake, settings, missing, choices):
 
 
 def ask_for_attachment(intake, settings):
-	greeting = f"Bonjour {escape_html(_first_name(intake))}," if _first_name(intake) else "Bonjour,"
 	_send(
 		intake,
 		settings,
 		"<br><br>".join(
 			[
-				greeting,
+				_greeting(intake),
 				"Je n'ai pas trouvé de facture dans ton courriel. Réponds à ce courriel en joignant "
 				"la facture en PDF ou en photo (JPG ou PNG).",
 				"Merci!<br>La trésorerie",
@@ -103,16 +124,21 @@ def ask_for_attachment(intake, settings):
 	)
 
 
-def confirm_received(intake, settings):
-	greeting = f"Bonjour {escape_html(_first_name(intake))}," if _first_name(intake) else "Bonjour,"
+def confirm_received(intake, settings, choices, corrected=False):
+	opening = (
+		f"C'est corrigé : ta facture {_invoice_summary(intake)} est maintenant classée ainsi :"
+		if corrected
+		else f"Merci! Ta facture {_invoice_summary(intake)} est enregistrée et attend l'approbation "
+		"du trésorier. Je l'ai classée ainsi :"
+	)
 	_send(
 		intake,
 		settings,
 		"<br><br>".join(
 			[
-				greeting,
-				f"Merci! Ta facture {_invoice_summary(intake)} est enregistrée et attend l'approbation "
-				"du trésorier.",
+				_greeting(intake),
+				f"{opening}<br>{_classification(intake, choices)}",
+				CORRECTION_LINE,
 				"La trésorerie",
 			]
 		),
