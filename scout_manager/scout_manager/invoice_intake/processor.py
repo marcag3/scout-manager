@@ -43,6 +43,8 @@ MAX_FILES = 5
 # Inline images below this size are almost always email signatures and logos.
 MIN_IMAGE_BYTES = 20 * 1024
 STALE_AFTER_DAYS = 7
+# How old a receipt usually is when a leader sends it in, for reading ambiguous dates.
+PLAUSIBLE_RECEIPT_AGE_DAYS = 60
 # A run waits on the intake row lock while another run calls the model: try again a few times.
 MAX_LOCK_RETRIES = 5
 # Error intakes are retried once by the hourly job, after this delay.
@@ -188,7 +190,7 @@ def _process(doc, settings, extractor):
 		flow_model=settings.model or None,
 		received_on=_first_received_date(doc.name),
 	)
-	apply_extraction(doc, result, choices)
+	apply_extraction(doc, result, choices, received_on=_first_received_date(doc.name))
 
 	if not result.get("is_invoice"):
 		_needs_review(doc, "The attachment does not look like an invoice")
@@ -296,7 +298,7 @@ def review_reasons(doc, settings):
 	return reasons
 
 
-def apply_extraction(doc, result, choices):
+def apply_extraction(doc, result, choices, received_on=None):
 	"""Copy the model's values onto the intake, keeping only picks that exist."""
 	previous_notes = cstr(json.loads(doc.extracted_json or "{}").get("notes")).strip()
 	doc.extracted_json = json.dumps(result, ensure_ascii=False, indent=1, sort_keys=True)
@@ -304,7 +306,7 @@ def apply_extraction(doc, result, choices):
 	doc.supplier_name_raw = cstr(result.get("supplier_name"))[:140] or None
 	doc.supplier_tax_id_raw = cstr(result.get("supplier_tax_id"))[:140] or None
 	doc.bill_no = cstr(result.get("bill_no"))[:140] or None
-	doc.bill_date = _safe_date(result.get("bill_date"))
+	doc.bill_date = plausible_bill_date(_safe_date(result.get("bill_date")), received_on)
 	currency = cstr(result.get("currency")).upper()
 	doc.currency = currency if currency and frappe.db.exists("Currency", currency) else None
 	doc.grand_total = flt(result.get("grand_total")) or None
@@ -336,6 +338,29 @@ def apply_extraction(doc, result, choices):
 def _pick(value, options):
 	"""The value when it names one of the options, else None: the model's picks are not trusted."""
 	return value if value in {option["name"] for option in options} else None
+
+
+def plausible_bill_date(bill_date, received_on):
+	"""The read date, or its day and month swapped when only the swap is plausible.
+
+	Receipts print 06/11/26 for both June 11 and November 6. A purchase is sent in within
+	weeks: when the read date is far from the received date (or after it) and the swapped
+	one falls in those weeks, the model read the wrong order.
+	"""
+	if not bill_date or not received_on:
+		return bill_date
+	received_on = getdate(received_on)
+
+	def plausible(day):
+		return add_days(received_on, -PLAUSIBLE_RECEIPT_AGE_DAYS) <= day <= received_on
+
+	if plausible(bill_date) or bill_date.day > 12:
+		return bill_date
+	try:
+		swapped = bill_date.replace(month=bill_date.day, day=bill_date.month)
+	except ValueError:
+		return bill_date
+	return swapped if plausible(swapped) else bill_date
 
 
 def _safe_date(value):

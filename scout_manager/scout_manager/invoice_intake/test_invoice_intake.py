@@ -537,6 +537,17 @@ class TestInvoiceIntake(IntegrationTestCase):
 		self.assertFalse(any("projet 2" in text for text in texts))
 		self.assertEqual(len(fake.calls[0].files), 1)
 
+	def test_ambiguous_date_is_read_in_the_plausible_order(self):
+		from datetime import date
+
+		received = date(2026, 11, 29)
+		# 06/11/26 read as June 11, sent on November 29: it was November 6.
+		self.assertEqual(processor.plausible_bill_date(date(2026, 6, 11), received), date(2026, 11, 6))
+		# Already plausible, or no swap possible or plausible: kept as read.
+		self.assertEqual(processor.plausible_bill_date(date(2026, 11, 6), received), date(2026, 11, 6))
+		self.assertEqual(processor.plausible_bill_date(date(2026, 5, 20), received), date(2026, 5, 20))
+		self.assertEqual(processor.plausible_bill_date(date(2026, 3, 4), received), date(2026, 3, 4))
+
 	def test_thread_text_keeps_line_breaks(self):
 		self.assertEqual(
 			processor.html_to_text("Choisis :<br>1. Camp 2026<br/>2. Souper &amp; danse"),
