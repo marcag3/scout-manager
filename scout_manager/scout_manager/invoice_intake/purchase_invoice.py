@@ -4,7 +4,7 @@ from email.utils import parseaddr
 
 import frappe
 from frappe import _
-from frappe.utils import cstr
+from frappe.utils import cstr, flt, fmt_money
 
 from scout_manager.scout_manager.config.names import DOCTYPE_INVOICE_INTAKE
 
@@ -19,6 +19,10 @@ def find_duplicate(supplier, bill_no, exclude=None, company=None):
 	if exclude:
 		filters["name"] = ["!=", exclude]
 	return frappe.db.get_value("Purchase Invoice", filters, "name")
+
+
+# Cents of rounding between ERPNext's tax lines and the receipt's are normal; more is a misread.
+TOTAL_TOLERANCE = 0.05
 
 
 def required_missing(intake, settings):
@@ -36,6 +40,8 @@ def required_missing(intake, settings):
 		missing.append(_("Project"))
 	if not settings.expense_item:
 		missing.append(_("Expense Item (in Scout Invoice Intake Settings)"))
+	if settings.taxes_and_charges and not intake.get("items"):
+		missing.append(_("Items"))
 	return missing
 
 
@@ -49,34 +55,17 @@ def create_purchase_invoice(intake, settings, ignore_permissions=False):
 	if duplicate:
 		frappe.throw(_("Supplier invoice {0} is already recorded in {1}").format(intake.bill_no, duplicate))
 
-	project = intake.project
-	pi = frappe.new_doc("Purchase Invoice")
-	pi.update(
-		{
-			"company": intake.company,
-			"supplier": intake.supplier,
-			"bill_no": intake.bill_no,
-			"bill_date": intake.bill_date,
-			"project": project,
-			"cost_center": intake.cost_center,
-			"remarks": _("Received by email from {0} ({1})").format(intake.sender, intake.name),
-		}
-	)
-	pi.append(
-		"items",
-		{
-			"item_code": settings.expense_item,
-			"qty": 1,
-			"rate": intake.grand_total,
-			"description": intake.description or settings.expense_item,
-			"project": project,
-			"cost_center": intake.cost_center,
-		},
-	)
-	pi.set_missing_values()
-	# The total is taxes included and goes to expense: no tax lines for now.
-	pi.taxes_and_charges = None
-	pi.set("taxes", [])
+	pi = build_purchase_invoice(intake, settings)
+	gap = total_gap(pi, intake)
+	if gap:
+		frappe.throw(
+			_(
+				"The total computed by ERPNext, {0}, differs from the receipt total {1}: check the items"
+			).format(
+				fmt_money(pi.grand_total, currency=pi.currency),
+				fmt_money(intake.grand_total, currency=pi.currency),
+			)
+		)
 	pi.flags.ignore_permissions = ignore_permissions
 	pi.insert()
 
@@ -93,6 +82,77 @@ def create_purchase_invoice(intake, settings, ignore_permissions=False):
 		).insert(ignore_permissions=True)
 
 	return pi.name
+
+
+def build_purchase_invoice(intake, settings):
+	"""The draft, not saved, with its totals computed.
+
+	With a tax template in the settings: one line per item before taxes, and ERPNext computes
+	GST/QST on the taxable lines (untaxed lines get the 0% Item Tax Template). Without one:
+	a single line of the total, taxes included, and no tax lines.
+	"""
+	description = item_description(intake) or settings.expense_item
+	pi = frappe.new_doc("Purchase Invoice")
+	pi.update(
+		{
+			"company": intake.company,
+			"supplier": intake.supplier,
+			"bill_no": intake.bill_no,
+			"bill_date": intake.bill_date,
+			"project": intake.project,
+			"cost_center": intake.cost_center,
+			"remarks": "\n".join(
+				[description, _("Received by email from {0} ({1})").format(intake.sender, intake.name)]
+			),
+		}
+	)
+	if settings.taxes_and_charges:
+		lines = [
+			{
+				"rate": item.amount,
+				"description": item_description(intake, item.description) or settings.expense_item,
+				"item_tax_template": None if item.taxable else settings.untaxed_item_tax_template,
+			}
+			for item in intake.items
+		]
+	else:
+		lines = [{"rate": intake.grand_total, "description": description}]
+	for line in lines:
+		pi.append(
+			"items",
+			{
+				"item_code": settings.expense_item,
+				"qty": 1,
+				"project": intake.project,
+				"cost_center": intake.cost_center,
+				**line,
+			},
+		)
+	pi.set_missing_values()
+	pi.set("taxes", [])
+	pi.taxes_and_charges = settings.taxes_and_charges or None
+	if settings.taxes_and_charges:
+		pi.append_taxes_from_master()
+		set_tax_dimensions(pi, intake.project, intake.cost_center)
+	pi.calculate_taxes_and_totals()
+	return pi
+
+
+def set_tax_dimensions(pi, project, cost_center):
+	"""The invoice's unit and project apply to its tax lines too."""
+	for tax in pi.taxes:
+		tax.cost_center, tax.project = cost_center, project
+
+
+def total_gap(pi, intake):
+	"""How far ERPNext's total is from the receipt's, when more than rounding; else 0."""
+	gap = flt(pi.grand_total) - flt(intake.grand_total)
+	return gap if abs(gap) > TOTAL_TOLERANCE else 0
+
+
+def item_description(intake, items=None):
+	"""The store, then what was bought when it was read: « Walmart — Marqueurs »."""
+	return " — ".join(part for part in (intake.supplier_name_raw, items or intake.description) if part)
 
 
 def is_from_intake_sender(communication_sender, intake_sender):

@@ -43,6 +43,7 @@ par le suffixe `(#FACT-IN-…)` du sujet). Le doctype ne déclare volontairement
 | `supplier` | le chef à rembourser, repris de `submitted_by` ; le trésorier peut le changer |
 | `bill_no`, `bill_date`, `grand_total`, `gst_amount`, `qst_amount` | valeurs extraites |
 | `supplier_name_raw`, `supplier_tax_id_raw` | magasin tel qu'imprimé sur le reçu |
+| `original_sender` | adresse du message transféré, quand l'expéditeur est une adresse de transfert |
 | `project`, `cost_center` | contexte (extrait, déduit ou demandé) ; le projet est obligatoire |
 | `project_to_create` | projet nommé par le chef mais pas encore créé dans ERPNext |
 | `missing_fields` | ce qui reste à demander |
@@ -61,6 +62,12 @@ nourrir le spam). Une adresse partagée par plusieurs Suppliers passe au trésor
 
 Sans unité dans les courriels, le centre de coût par défaut est celui du **Supplier Group**
 du chef (`custom_centre_de_cout`).
+
+**Transferts** : les adresses du réglage *Forwarding Addresses* (par exemple la boîte du
+groupe) ne sont pas des chefs. Pour elles, le chef est l'adresse de la première ligne
+« De : » / « From: » sous l'en-tête du message transféré (Gmail, Outlook, Apple Mail), gardée
+dans `original_sender`. Les questions et confirmations vont quand même à l'adresse qui a
+transféré. Un transfert dont l'adresse d'origine n'est pas connue va au trésorier.
 Types acceptés : PDF, JPG, PNG, WebP, GIF (ce que Claude lit ; pas de HEIC). Taille plafonnée
 (10 Mo par défaut), 5 fichiers au plus. Les images de moins de 20 Ko sont ignorées : ce sont
 presque toujours des logos de signature.
@@ -83,8 +90,9 @@ presque toujours des logos de signature.
 - Le prompt fournit la liste des projets actifs et des centres de coût
   (`get_unit_cost_centers`), pour que le modèle choisisse **parmi les valeurs
   existantes**. Chaque valeur renvoyée est revalidée côté serveur.
-- Chaque projet peut porter des **mots-clés pour les factures** (champ `custom_mots_cles`
-  sur Project, par exemple « matériel de réunion, réunions »). Ils sont envoyés avec le
+- Chaque projet et chaque unité peuvent porter des **mots-clés pour les factures** (champ
+  `custom_mots_cles` sur Project et Cost Center, par exemple « matériel de réunion » ou
+  « castors »). Ils sont envoyés avec le
   projet : les mots du chef qui en reprennent un choisissent ce projet. Avec une dizaine de
   projets, une liste dans le prompt suffit ; des embeddings n'auraient de sens qu'avec des
   centaines de projets.
@@ -116,10 +124,39 @@ sans réponse utilisable, la facture passe au trésorier.
 - Toujours en **brouillon**, jamais soumise automatiquement.
 - `bill_no` et `bill_date` viennent de la facture. Un doublon (même chef et
   même `bill_no`) bloque la création et est signalé.
-- Une ligne avec un article générique non stocké. Le projet et le centre de coût sont
-  mis sur l'en-tête ; les hooks existants (`sync_header_dimensions_to_items`) les
-  propagent aux lignes.
+- **Reçu partiel** : quand le chef écrit que seuls certains articles sont pour les scouts,
+  ou que c'est marqué sur le reçu, la facture ne porte que sur ces articles : le total, la
+  TPS, la TVQ et la description sont les leurs (taxes calculées par le modèle d'après les
+  codes de taxe du reçu). Le total du reçu entier n'est pas gardé.
+- La description de la ligne est « magasin — articles », ou le magasin seul si les articles
+  ne se lisent pas ; elle est reprise dans les remarques.
+- **Taxes calculées par ERPNext** (quand les réglages ont un *Purchase Taxes and Charges
+  Template*) : le modèle lit chaque article retenu avec son prix avant taxes et s'il est
+  taxé sur le reçu (table `items` de la fiche). Chaque article devient une ligne de la
+  Purchase Invoice, avec l'article générique non stocké. ERPNext applique le modèle de
+  taxes ; les lignes non taxées reçoivent l'*Item Tax Template* « non taxable », qui met
+  chaque compte du modèle à 0 %. Les lignes de taxes prennent le projet et le centre de coût
+  de la facture. Si le total calculé s'écarte du total du reçu de plus de 0,05 $, la fiche
+  passe au trésorier (articles mal lus) ; le bouton de création refuse aussi.
+- Le modèle de taxes doit avoir **un compte par taxe** : ERPNext range les taux d'un
+  article par compte, si bien que la TPS et la TVQ sur un même compte seraient toutes deux
+  calculées au même taux (constaté en test : 7,80 $ au lieu de 7,60 $). Les réglages le
+  refusent.
+- Sans modèle de taxes : une seule ligne du total taxes incluses, sans lignes de taxes.
+- Le projet et le centre de coût sont mis sur l'en-tête et sur chaque ligne.
 - Le fichier est rattaché à la Purchase Invoice (`File` avec `attached_to_doctype`).
+
+### Ce que fait le trésorier, selon le statut
+
+Le statut avance tout seul ; il ne se change jamais à la main.
+
+| Statut | Ce qui s'est passé | Quoi faire |
+|---|---|---|
+| Awaiting Info | le chef a reçu une question | rien : sa réponse relance la lecture |
+| Rejected | adresse inconnue, aucune réponse envoyée | si c'est un chef : ajouter l'adresse à un Contact lié à son Supplier, puis **Relire** |
+| Needs Review | il manque quelque chose que le chef ne peut pas donner (fournisseur, projet à créer, doublon, total…) | corriger les champs de la fiche, puis **Create Purchase Invoice** ; ou corriger la source (contact, projet) puis **Relire** |
+| Error | la lecture a échoué | réessayée une fois après 30 min ; sinon **Relire** |
+| Created | brouillon de Purchase Invoice créé | le relire et le soumettre |
 
 ### Tâches de fond
 
@@ -138,10 +175,14 @@ inutilisable deux fois de suite.
 1. **Fournisseur = le chef** (2026-11-29) : les magasins ne sont pas des Suppliers. Le
    Supplier vient de l'adresse de l'expéditeur ; le magasin reste sur la fiche
    (`supplier_name_raw`). Le doctype `Scout Invoice Sender` a été retiré.
-2. **TPS/TVQ** : pour l'instant, le total taxes incluses va entièrement en dépense. La
-   TPS et la TVQ sont quand même extraites et conservées sur la fiche (`gst_amount`,
-   `qst_amount`) pour qu'on puisse passer plus tard à des lignes de taxes séparées (un
-   modèle Purchase Taxes and Charges) sans retoucher l'extraction.
+2. **TPS/TVQ** (2026-11-29) : ERPNext calcule les taxes sur les lignes taxables. Tant que le
+   groupe ne réclame pas la TPS/TVQ, le modèle de taxes pointe vers deux comptes de
+   **dépense** (« TPS non récupérée », « TVQ non récupérée »), pas vers les comptes de
+   taxes à recouvrer. Pour réclamer plus tard, on fait pointer le modèle vers
+   `100301464RT0001 - TPS 5% - 188` et `1006141893TQ0001 - TVQ 9.975% - 188` ; les anciennes
+   factures se reclassent par écriture de journal. Le chef est remboursé du total taxes
+   incluses ; la réclamation se fait à part. `gst_amount` et `qst_amount` restent lus, comme
+   contrôle.
 
 ## Mise en place
 
@@ -156,9 +197,14 @@ inutilisable deux fois de suite.
    pour la compagnie.
 5. **Scout Invoice Intake Settings** : Flow Model, Email Account, compagnie par défaut,
    article, puis cocher *Enabled*.
+   Pour faire calculer les taxes : deux comptes de dépense (TPS, TVQ), un *Purchase Taxes and
+   Charges Template* (TPS 5 %, TVQ 9,975 %, « On Net Total », un compte chacune) et un
+   *Item Tax Template* qui met ces deux comptes à 0 %, choisis dans les réglages.
 6. Pour chaque chef, son adresse sur un **Contact** lié à son **Supplier** (ou dans le champ
    courriel du Supplier).
-7. Sur les projets, des **mots-clés pour les factures** au besoin.
+7. Sur les projets et les unités, des **mots-clés pour les factures** au besoin.
+8. Dans les réglages, *Forwarding Addresses* : la boîte du groupe si elle transfère des
+   factures.
 
 ## Fichiers
 

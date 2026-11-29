@@ -6,6 +6,7 @@
  "field_order": [
   "status",
   "sender",
+  "original_sender",
   "subject",
   "submitted_by",
   "column_break_status",
@@ -28,6 +29,8 @@
   "grand_total",
   "gst_amount",
   "qst_amount",
+  "items_section",
+  "items",
   "context_section",
   "project",
   "project_to_create",
@@ -55,6 +58,14 @@
    "options": "Email",
    "in_list_view": 1,
    "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "original_sender",
+   "fieldtype": "Data",
+   "label": "Original Sender",
+   "options": "Email",
+   "description": "When the sender only forwarded the email: the address in the forwarded message.",
    "read_only": 1
   },
   {
@@ -192,6 +203,18 @@
    "options": "currency"
   },
   {
+   "fieldname": "items_section",
+   "fieldtype": "Section Break",
+   "label": "Items"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "Scout Invoice Intake Item",
+   "description": "The receipt lines for the scouts, before taxes. With a tax template in the settings, each becomes a Purchase Invoice line and ERPNext computes GST/QST on the taxable ones."
+  },
+  {
    "fieldname": "context_section",
    "fieldtype": "Section Break",
    "label": "Context"
@@ -240,7 +263,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-29 12:00:00.000000",
+ "modified": "2026-11-29 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Scout Manager",
  "name": "Scout Invoice Intake",

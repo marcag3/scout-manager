@@ -10,7 +10,7 @@ from scout_manager.scout_manager.config.names import (
 	DOCTYPE_INVOICE_INTAKE,
 	DOCTYPE_INVOICE_INTAKE_SETTINGS,
 	GROUP_COST_CENTER_FIELD,
-	PROJECT_KEYWORDS_FIELD,
+	INVOICE_KEYWORDS_FIELD,
 )
 from scout_manager.scout_manager.invoice_intake import extractor, processor
 from scout_manager.scout_manager.utils.cost_centers import get_unit_cost_centers
@@ -20,6 +20,8 @@ SUPPLIER = "_Test Intake Chef"
 OTHER_SUPPLIER = "_Test Intake Other Chef"
 SUPPLIER_GROUP = "_Test Intake Leaders"
 SHARED_EMAIL = "shared.intake@example.com"
+FORWARDER_EMAIL = "groupe.intake@example.com"
+STORE = "Épicerie du Coin"
 ITEM = "_Test Intake Expense"
 PROJECT_NAME = "_Test Intake Camp"
 
@@ -78,6 +80,9 @@ class TestInvoiceIntake(IntegrationTestCase):
 			"max_follow_ups": 2,
 			"max_file_size_mb": 10,
 			"model": None,
+			"forwarding_addresses": FORWARDER_EMAIL,
+			"taxes_and_charges": None,
+			"untaxed_item_tax_template": None,
 		}.items():
 			frappe.db.set_single_value(DOCTYPE_INVOICE_INTAKE_SETTINGS, field, value)
 		frappe.clear_document_cache(DOCTYPE_INVOICE_INTAKE_SETTINGS, DOCTYPE_INVOICE_INTAKE_SETTINGS)
@@ -169,6 +174,63 @@ class TestInvoiceIntake(IntegrationTestCase):
 			}
 		).insert()
 
+	def use_tax_template(self):
+		"""TPS 5% and TVQ 9.975% to expense accounts, as while the group does not claim them.
+
+		One account per tax: ERPNext keys an item's tax rates by account, so two taxes on one
+		account would charge the same rate twice.
+		"""
+		company_abbr = frappe.get_cached_value("Company", self.company, "abbr")
+		accounts = {}
+		for label in ("TPS", "TVQ"):
+			accounts[label] = f"_Test Intake Unclaimed {label} - {company_abbr}"
+			if not frappe.db.exists("Account", accounts[label]):
+				frappe.get_doc(
+					{
+						"doctype": "Account",
+						"account_name": f"_Test Intake Unclaimed {label}",
+						"company": self.company,
+						"parent_account": frappe.db.get_value(
+							"Account",
+							{"company": self.company, "root_type": "Expense", "is_group": 1},
+							"name",
+						),
+						"account_type": "Tax",
+					}
+				).insert()
+		template = f"_Test Intake Taxes - {company_abbr}"
+		if not frappe.db.exists("Purchase Taxes and Charges Template", template):
+			frappe.get_doc(
+				{
+					"doctype": "Purchase Taxes and Charges Template",
+					"title": "_Test Intake Taxes",
+					"company": self.company,
+					"taxes": [
+						{
+							"charge_type": "On Net Total",
+							"account_head": accounts[label],
+							"rate": rate,
+							"description": label,
+						}
+						for label, rate in (("TPS", 5), ("TVQ", 9.975))
+					],
+				}
+			).insert()
+		untaxed = f"_Test Intake Untaxed - {company_abbr}"
+		if not frappe.db.exists("Item Tax Template", untaxed):
+			frappe.get_doc(
+				{
+					"doctype": "Item Tax Template",
+					"title": "_Test Intake Untaxed",
+					"company": self.company,
+					"taxes": [{"tax_type": account, "tax_rate": 0} for account in accounts.values()],
+				}
+			).insert()
+		frappe.db.set_single_value(DOCTYPE_INVOICE_INTAKE_SETTINGS, "taxes_and_charges", template)
+		frappe.db.set_single_value(DOCTYPE_INVOICE_INTAKE_SETTINGS, "untaxed_item_tax_template", untaxed)
+		frappe.clear_document_cache(DOCTYPE_INVOICE_INTAKE_SETTINGS, DOCTYPE_INVOICE_INTAKE_SETTINGS)
+		return template, untaxed, accounts
+
 	def _ensure_fiscal_year(self):
 		from frappe.utils import add_days, add_years, getdate, today
 
@@ -189,11 +251,13 @@ class TestInvoiceIntake(IntegrationTestCase):
 			}
 		).insert()
 
-	def make_intake(self, sender=SENDER_EMAIL, attach=True):
+	def make_intake(
+		self, sender=SENDER_EMAIL, attach=True, text="Voici la facture de l'épicerie pour le camp."
+	):
 		intake = frappe.get_doc(
 			{"doctype": DOCTYPE_INVOICE_INTAKE, "sender": sender, "subject": "Facture épicerie camp"}
 		).insert(ignore_permissions=True)
-		self.receive(intake, "Voici la facture de l'épicerie pour le camp.", attach=attach)
+		self.receive(intake, text, attach=attach)
 		return intake.name
 
 	def receive(self, intake, text, attach=False, sender=None):
@@ -234,7 +298,7 @@ class TestInvoiceIntake(IntegrationTestCase):
 	def extraction(self, **overrides):
 		result = {
 			"is_invoice": True,
-			"supplier_name": SUPPLIER,
+			"supplier_name": STORE,
 			"supplier_tax_id": "123456789RT0001",
 			"bill_no": f"T-{frappe.generate_hash(length=8)}",
 			"bill_date": "2026-11-20",
@@ -243,6 +307,7 @@ class TestInvoiceIntake(IntegrationTestCase):
 			"gst_amount": 5.0,
 			"qst_amount": 9.98,
 			"description": "Épicerie pour le camp",
+			"items": [{"description": "Épicerie pour le camp", "amount": 114.98, "taxable": False}],
 			"project": self.project,
 			"project_to_create": None,
 			"cost_center": self.cost_center,
@@ -278,6 +343,9 @@ class TestInvoiceIntake(IntegrationTestCase):
 		# Taxes included, all to expense: no tax lines added on top.
 		self.assertEqual(pi.grand_total, 114.98)
 		self.assertEqual(pi.taxes, [])
+		# The leader is the supplier; the store goes in the description.
+		self.assertEqual(pi.items[0].description, f"{STORE} — Épicerie pour le camp")
+		self.assertIn(STORE, pi.remarks)
 		self.assertTrue(
 			frappe.db.exists("File", {"attached_to_doctype": "Purchase Invoice", "attached_to_name": pi.name})
 		)
@@ -476,7 +544,7 @@ class TestInvoiceIntake(IntegrationTestCase):
 		)
 
 	def test_project_keywords_reach_the_model(self):
-		frappe.db.set_value("Project", self.project, PROJECT_KEYWORDS_FIELD, "matériel de réunion")
+		frappe.db.set_value("Project", self.project, INVOICE_KEYWORDS_FIELD, "matériel de réunion")
 		projects = processor.load_choices(self.company).projects
 
 		self.assertIn(
@@ -516,6 +584,140 @@ class TestInvoiceIntake(IntegrationTestCase):
 		self.assertEqual(len(fake.calls), 2)
 		self.assertEqual(len(self.sent), 1)
 
+	def test_store_alone_when_items_not_read(self):
+		intake = self.process(self.make_intake(), FakeExtractor(self.extraction(description="")))
+		pi = frappe.get_doc("Purchase Invoice", intake.purchase_invoice)
+
+		self.assertEqual(pi.items[0].description, STORE)
+
+	def test_partial_receipt_is_the_scouts_part_only(self):
+		fake = FakeExtractor(self.extraction(grand_total=4.59, description="Sacs Ziploc"))
+		intake = self.process(self.make_intake(text="Seulement les sacs Ziploc sont pour les scouts."), fake)
+
+		self.assertEqual(intake.status, "Created", intake.review_reason or intake.error)
+		self.assertEqual(
+			frappe.db.get_value("Purchase Invoice", intake.purchase_invoice, "grand_total"), 4.59
+		)
+		self.assertIn("seulement les sacs ziploc", fake.calls[0].thread[0].text.lower())
+
+	def test_forwarded_email_pays_back_the_original_sender(self):
+		forward = (
+			"Pour les castors<br><br>---------- Forwarded message ---------<br>"
+			f"De&nbsp;: <strong>Chef</strong> &lt;<a href='mailto:{SENDER_EMAIL.upper()}'>{SENDER_EMAIL.upper()}</a>&gt;"
+			"<br>Date: ven. 6 nov. 2026<br>Subject: Facture<br>"
+		)
+		fake = FakeExtractor(self.extraction())
+		intake = self.process(self.make_intake(sender=FORWARDER_EMAIL, text=forward), fake)
+
+		self.assertEqual(intake.status, "Created", intake.review_reason or intake.error)
+		self.assertEqual(intake.original_sender, SENDER_EMAIL)
+		self.assertEqual(intake.supplier, SUPPLIER)
+		self.assertEqual(intake.submitted_by, SUPPLIER)
+
+	def test_forward_from_unknown_address_goes_to_treasurer(self):
+		forward = "---------- Forwarded message ---------<br>From: Someone &lt;someone@example.com&gt;"
+		intake = self.process(self.make_intake(sender=FORWARDER_EMAIL, text=forward), FakeExtractor())
+
+		self.assertEqual(intake.status, "Needs Review")
+		self.assertIn("someone@example.com", intake.review_reason)
+		self.assertEqual(self.sent, [])
+
+	def test_forwarded_sender_reads_common_headers(self):
+		self.assertEqual(
+			processor.forwarded_sender(
+				"-----Message d'origine-----<br>De : Chef Test &lt;Chef@Example.com&gt;<br>Envoyé : lundi"
+			),
+			"chef@example.com",
+		)
+		self.assertEqual(
+			processor.forwarded_sender("Begin forwarded message:<br><br>From: a@b.ca<br>Subject: x"), "a@b.ca"
+		)
+		self.assertIsNone(processor.forwarded_sender("Voici ma facture, de : moi"))
+
+	def test_erpnext_computes_taxes_on_taxable_lines_only(self):
+		self.use_tax_template()
+		items = [
+			{"description": "Sacs Ziploc", "amount": 4.0, "taxable": True},
+			{"description": "Pain", "amount": 3.0, "taxable": False},
+		]
+		fake = FakeExtractor(self.extraction(grand_total=7.60, gst_amount=0.2, qst_amount=0.4, items=items))
+		intake = self.process(self.make_intake(), fake)
+
+		self.assertEqual(intake.status, "Created", intake.review_reason or intake.error)
+		pi = frappe.get_doc("Purchase Invoice", intake.purchase_invoice)
+		self.assertEqual([row.description for row in pi.items], [f"{STORE} — Sacs Ziploc", f"{STORE} — Pain"])
+		self.assertEqual([row.tax_amount for row in pi.taxes], [0.2, 0.4])
+		self.assertEqual(pi.grand_total, 7.6)
+		self.assertEqual(
+			{(row.cost_center, row.project) for row in pi.taxes}, {(self.cost_center, self.project)}
+		)
+
+	def test_total_far_from_receipt_goes_to_treasurer(self):
+		self.use_tax_template()
+		items = [{"description": "Sacs Ziploc", "amount": 4.0, "taxable": True}]
+		intake = self.process(self.make_intake(), FakeExtractor(self.extraction(grand_total=20, items=items)))
+
+		self.assertEqual(intake.status, "Needs Review")
+		self.assertIn("differs from the receipt total", intake.review_reason)
+		with self.assertRaises(frappe.ValidationError):
+			intake.create_purchase_invoice()
+
+	def test_items_are_needed_with_tax_template(self):
+		self.use_tax_template()
+		intake = self.process(self.make_intake(), FakeExtractor(self.extraction(items=[])))
+
+		self.assertEqual(intake.status, "Needs Review")
+		self.assertIn("Items not read", intake.review_reason)
+
+	def test_settings_need_an_untaxed_template_zeroing_every_tax_account(self):
+		_template, _untaxed, accounts = self.use_tax_template()
+		settings = frappe.get_doc(DOCTYPE_INVOICE_INTAKE_SETTINGS)
+		settings.untaxed_item_tax_template = None
+		with self.assertRaises(frappe.ValidationError):
+			settings.save()
+
+		# Zeroes TPS only: TVQ would still be charged on untaxed lines.
+		other = frappe.get_doc(
+			{
+				"doctype": "Item Tax Template",
+				"title": f"_Test Intake TPS Only {frappe.generate_hash(length=4)}",
+				"company": self.company,
+				"taxes": [{"tax_type": accounts["TPS"], "tax_rate": 0}],
+			}
+		).insert()
+		settings.untaxed_item_tax_template = other.name
+		with self.assertRaises(frappe.ValidationError):
+			settings.save()
+
+	def test_settings_refuse_two_taxes_on_one_account(self):
+		_template, _untaxed, accounts = self.use_tax_template()
+		shared = frappe.get_doc(
+			{
+				"doctype": "Purchase Taxes and Charges Template",
+				"title": f"_Test Intake Shared {frappe.generate_hash(length=4)}",
+				"company": self.company,
+				"taxes": [
+					{
+						"charge_type": "On Net Total",
+						"account_head": accounts["TPS"],
+						"rate": rate,
+						"description": label,
+					}
+					for label, rate in (("TPS", 5), ("TVQ", 9.975))
+				],
+			}
+		).insert()
+		settings = frappe.get_doc(DOCTYPE_INVOICE_INTAKE_SETTINGS)
+		settings.taxes_and_charges = shared.name
+		with self.assertRaises(frappe.ValidationError):
+			settings.save()
+
+	def test_unit_keywords_reach_the_model(self):
+		frappe.db.set_value("Cost Center", self.cost_center, INVOICE_KEYWORDS_FIELD, "castors")
+		units = processor.load_choices(self.company).cost_centers
+
+		self.assertIn("castors", [unit.get("keywords") for unit in units if unit["name"] == self.cost_center])
+
 	def test_treasurer_creates_invoice_after_setting_supplier(self):
 		fake = FakeExtractor(self.extraction())
 		intake = self.process(self.make_intake(sender=SHARED_EMAIL), fake)
@@ -540,6 +742,7 @@ FULL_EXTRACTION = {
 	"gst_amount": None,
 	"qst_amount": None,
 	"description": "Épicerie",
+	"items": [{"description": "Épicerie", "amount": 12.5, "taxable": False}],
 	"project": None,
 	"project_to_create": None,
 	"cost_center": None,
@@ -717,6 +920,10 @@ class TestMistralExtractor(IntegrationTestCase):
 			self.extract(self._fake_client("stop", json.dumps({"is_invoice": True})))
 
 	def test_wrong_types_raise(self):
+		with self.assertRaises(extractor.ExtractionError):
+			extractor.validate_extraction(
+				{**FULL_EXTRACTION, "items": [{"description": "x", "amount": "4,00"}]}
+			)
 		with self.assertRaises(extractor.ExtractionError):
 			extractor.validate_extraction({**FULL_EXTRACTION, "grand_total": "12,50"})
 		with self.assertRaises(extractor.ExtractionError):

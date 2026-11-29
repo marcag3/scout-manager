@@ -25,8 +25,9 @@ CUSTOMER_AGE_FIELD = "custom_age"
 INVOICE_SENT_FIELD = "custom_is_sent"
 PAYMENT_SENT_FIELD = "custom_is_sent"
 COMPANY_FACEBOOK_FIELD = "custom_facebook"
-# Words leaders use for a project in invoice emails ('matériel de réunion'), read by the intake.
-PROJECT_KEYWORDS_FIELD = "custom_mots_cles"
+# Words leaders use for a project or unit in invoice emails ('matériel de réunion', 'castors'),
+# read by the invoice intake. The same fieldname on Project and Cost Center.
+INVOICE_KEYWORDS_FIELD = "custom_mots_cles"
 
 TROOP_CUSTOM_FIELDS = {
 	"Customer": (CUSTOMER_BIRTHDATE_FIELD, CUSTOMER_AGE_FIELD),

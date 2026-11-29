@@ -8,10 +8,13 @@
   "email_account",
   "default_company",
   "expense_item",
+  "taxes_and_charges",
+  "untaxed_item_tax_template",
   "column_break_settings",
   "model",
   "max_follow_ups",
-  "max_file_size_mb"
+  "max_file_size_mb",
+  "forwarding_addresses"
  ],
  "fields": [
   {
@@ -27,6 +30,28 @@
    "label": "Email Account",
    "options": "Email Account",
    "description": "Dedicated mailbox, with Append To set to Scout Invoice Intake. Replies to senders go out from it."
+  },
+  {
+   "fieldname": "taxes_and_charges",
+   "fieldtype": "Link",
+   "label": "Purchase Taxes and Charges Template",
+   "options": "Purchase Taxes and Charges Template",
+   "description": "GST/QST computed by ERPNext on the taxable lines. Its accounts decide where taxes go: an expense account while the group does not claim them back. Empty: one line, taxes included, no tax lines."
+  },
+  {
+   "fieldname": "untaxed_item_tax_template",
+   "fieldtype": "Link",
+   "label": "Item Tax Template for Untaxed Lines",
+   "options": "Item Tax Template",
+   "mandatory_depends_on": "taxes_and_charges",
+   "depends_on": "taxes_and_charges",
+   "description": "Sets every account of the tax template to 0% on lines the receipt does not tax."
+  },
+  {
+   "fieldname": "forwarding_addresses",
+   "fieldtype": "Small Text",
+   "label": "Forwarding Addresses",
+   "description": "Addresses that only forward invoices, one per line (e.g. the group mailbox). The leader to pay back is the sender of the forwarded message; replies still go to the forwarding address."
   },
   {
    "fieldname": "default_company",
@@ -67,7 +92,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-29 08:00:00.000000",
+ "modified": "2026-11-29 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Scout Manager",
  "name": "Scout Invoice Intake Settings",

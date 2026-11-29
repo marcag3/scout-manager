@@ -19,13 +19,17 @@ class ScoutInvoiceIntakeSettings(Document):
 		email_account: DF.Link | None
 		enabled: DF.Check
 		expense_item: DF.Link | None
+		forwarding_addresses: DF.SmallText | None
 		max_file_size_mb: DF.Int
 		max_follow_ups: DF.Int
 		model: DF.Link | None
+		taxes_and_charges: DF.Link | None
+		untaxed_item_tax_template: DF.Link | None
 	# end: auto-generated types
 
 	def validate(self):
 		self._validate_model()
+		self._validate_taxes()
 		if not self.enabled:
 			return
 		if not self.email_account:
@@ -49,6 +53,43 @@ class ScoutInvoiceIntakeSettings(Document):
 			)
 		if self.expense_item and frappe.db.get_value("Item", self.expense_item, "is_stock_item"):
 			frappe.throw(_("Expense Item must be a non-stock item"))
+
+	def _validate_taxes(self):
+		"""The untaxed template must zero every account the purchase template charges."""
+		if not self.taxes_and_charges:
+			return
+		if not self.untaxed_item_tax_template:
+			frappe.throw(_("Set the Item Tax Template for untaxed lines with the tax template"))
+		heads = frappe.get_all(
+			"Purchase Taxes and Charges",
+			filters={"parenttype": "Purchase Taxes and Charges Template", "parent": self.taxes_and_charges},
+			pluck="account_head",
+		)
+		accounts = set(heads)
+		if len(accounts) < len(heads):
+			# ERPNext keys an item's tax rates by account: two taxes on one account get one rate.
+			frappe.throw(
+				_(
+					"Tax template {0} must use a different account for each tax (one for GST, one for QST)"
+				).format(self.taxes_and_charges)
+			)
+		zeroed = set(
+			frappe.get_all(
+				"Item Tax Template Detail",
+				filters={
+					"parenttype": "Item Tax Template",
+					"parent": self.untaxed_item_tax_template,
+					"tax_rate": 0,
+				},
+				pluck="tax_type",
+			)
+		)
+		if accounts - zeroed:
+			frappe.throw(
+				_("Item Tax Template {0} must set these accounts to 0%: {1}").format(
+					self.untaxed_item_tax_template, ", ".join(sorted(accounts - zeroed))
+				)
+			)
 
 	def _validate_model(self):
 		if self.model and model_provider(self.model) not in PROVIDERS:

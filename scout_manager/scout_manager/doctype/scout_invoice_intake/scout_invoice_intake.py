@@ -12,6 +12,10 @@ class ScoutInvoiceIntake(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		from scout_manager.scout_manager.doctype.scout_invoice_intake_item.scout_invoice_intake_item import (
+			ScoutInvoiceIntakeItem,
+		)
+
 		bill_date: DF.Date | None
 		bill_no: DF.Data | None
 		company: DF.Link | None
@@ -23,8 +27,10 @@ class ScoutInvoiceIntake(Document):
 		follow_up_count: DF.Int
 		grand_total: DF.Currency
 		gst_amount: DF.Currency
+		items: DF.Table[ScoutInvoiceIntakeItem]
 		last_processed_communication: DF.Link | None
 		missing_fields: DF.SmallText | None
+		original_sender: DF.Data | None
 		project: DF.Link | None
 		project_to_create: DF.Data | None
 		purchase_invoice: DF.Link | None
@@ -62,7 +68,7 @@ class ScoutInvoiceIntake(Document):
 		if locked.status == "Rejected":
 			frappe.throw(
 				_(
-					"This email came from an unknown address. Add it to the leader's Supplier contact, then reprocess."
+					"This email came from an unknown address. Add it to the leader's Supplier contact, then click Read Again."
 				)
 			)
 

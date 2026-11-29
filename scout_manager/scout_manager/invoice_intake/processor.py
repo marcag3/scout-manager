@@ -15,7 +15,7 @@ from scout_manager.scout_manager.accounting.cost_center import get_cost_center_f
 from scout_manager.scout_manager.config.names import (
 	DOCTYPE_INVOICE_INTAKE,
 	DOCTYPE_INVOICE_INTAKE_SETTINGS,
-	PROJECT_KEYWORDS_FIELD,
+	INVOICE_KEYWORDS_FIELD,
 )
 from scout_manager.scout_manager.invoice_intake import messages
 from scout_manager.scout_manager.invoice_intake.extractor import (
@@ -26,10 +26,14 @@ from scout_manager.scout_manager.invoice_intake.extractor import (
 	extract_invoice,
 )
 from scout_manager.scout_manager.invoice_intake.purchase_invoice import (
+	build_purchase_invoice,
 	create_purchase_invoice,
 	find_duplicate,
 	intake_files,
 	is_from_intake_sender,
+	required_missing,
+	set_tax_dimensions,
+	total_gap,
 )
 from scout_manager.scout_manager.utils.cost_centers import get_unit_cost_centers
 
@@ -44,6 +48,15 @@ MAX_LOCK_RETRIES = 5
 # Error intakes are retried once by the hourly job, after this delay.
 RETRY_AFTER_MINUTES = 30
 LINE_BREAK_TAGS = re.compile(r"<\s*(br|/p|/div|/li|/tr)\b[^>]*>", re.IGNORECASE)
+# Headers mail clients put above a forwarded message (Gmail, Outlook, Apple Mail, in English
+# and French), then the "From:" line of the forwarded message.
+FORWARD_MARKER = re.compile(
+	r"forwarded message|message transféré|original message|message d'origine|"
+	r"begin forwarded message|début du message réexpédié",
+	re.IGNORECASE,
+)
+FORWARDED_FROM = re.compile(r"^\s*(?:de|from)\s*:(.*)$", re.IGNORECASE | re.MULTILINE)
+EMAIL_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def get_settings():
@@ -136,8 +149,17 @@ def _process(doc, settings, extractor):
 	doc.review_reason = None
 	doc.missing_fields = None
 
-	suppliers = find_sender_suppliers(doc.sender)
+	forwarded = is_forwarding_address(doc.sender, settings)
+	if forwarded:
+		doc.original_sender = forwarded_sender(_first_received_content(doc.name))
+	suppliers = find_sender_suppliers(leader_address(doc))
 	if not suppliers:
+		if forwarded:
+			# A trusted mailbox forwarded it: the treasurer finds the leader.
+			_needs_review(
+				doc, f"Forwarded: no enabled Supplier has the address {doc.original_sender or '(not found)'}"
+			)
+			return
 		# No reply: an address no supplier carries gets nothing back (spam, spoofing).
 		doc.status = "Rejected"
 		doc.review_reason = "Unknown sender: no enabled Supplier has this email"
@@ -191,7 +213,7 @@ def _process(doc, settings, extractor):
 			_needs_review(doc, "No usable answer from the sender")
 		return
 
-	reasons = review_reasons(doc)
+	reasons = review_reasons(doc, settings)
 	if reasons:
 		_needs_review(doc, "; ".join(reasons))
 		return
@@ -231,6 +253,7 @@ def _read_reply_after_creation(doc, settings, extractor):
 		pi.project, pi.cost_center = project, cost_center
 		for item in pi.items:
 			item.project, item.cost_center = project, cost_center
+		set_tax_dimensions(pi, project, cost_center)
 		pi.flags.ignore_permissions = True
 		pi.save()
 		doc.project, doc.cost_center = project, cost_center
@@ -241,11 +264,11 @@ def _read_reply_after_creation(doc, settings, extractor):
 		messages.notify_treasurer(doc, "The leader answered after the Purchase Invoice was created")
 
 
-def review_reasons(doc):
+def review_reasons(doc, settings):
 	"""Why the treasurer must look before a Purchase Invoice can be created."""
 	reasons = []
 	if not doc.supplier:
-		suppliers = find_sender_suppliers(doc.sender)
+		suppliers = find_sender_suppliers(leader_address(doc))
 		reasons.append(
 			f"Several suppliers have this email: {', '.join(suppliers)}"
 			if len(suppliers) > 1
@@ -261,6 +284,15 @@ def review_reasons(doc):
 	duplicate = find_duplicate(doc.supplier, doc.bill_no, company=doc.company)
 	if duplicate:
 		reasons.append(f"Already recorded in {duplicate}")
+	if settings.taxes_and_charges and not doc.items:
+		reasons.append("Items not read: the taxes cannot be computed")
+	if not reasons and not required_missing(doc, settings):
+		pi = build_purchase_invoice(doc, settings)
+		if total_gap(pi, doc):
+			reasons.append(
+				f"Total computed with taxes {flt(pi.grand_total):.2f} differs from the receipt total "
+				f"{flt(doc.grand_total):.2f}: check the items and their taxes"
+			)
 	return reasons
 
 
@@ -279,6 +311,17 @@ def apply_extraction(doc, result, choices):
 	doc.gst_amount = flt(result.get("gst_amount")) or None
 	doc.qst_amount = flt(result.get("qst_amount")) or None
 	doc.description = cstr(result.get("description"))[:500] or None
+	doc.set(
+		"items",
+		[
+			{
+				"description": cstr(item["description"])[:140],
+				"amount": flt(item["amount"]),
+				"taxable": item["taxable"],
+			}
+			for item in result.get("items") or []
+		],
+	)
 	doc.project = _pick(result.get("project"), choices.projects)
 	doc.project_to_create = None if doc.project else cstr(result.get("project_to_create"))[:140] or None
 	# Without a unit in the emails, the unit of the leader's Supplier Group.
@@ -312,6 +355,41 @@ def _needs_review(doc, reason):
 
 def _follow_ups_left(doc, settings):
 	return (doc.follow_up_count or 0) < (settings.max_follow_ups or 0)
+
+
+def is_forwarding_address(email, settings):
+	"""The sender is a mailbox that only forwards invoices (Forwarding Addresses setting)."""
+	addresses = {line.strip().lower() for line in cstr(settings.forwarding_addresses).splitlines()}
+	return cstr(email).strip().lower() in addresses - {""}
+
+
+def leader_address(doc):
+	"""The address that identifies the leader: the forwarded message's sender, else the sender."""
+	return doc.original_sender or doc.sender
+
+
+def forwarded_sender(content):
+	"""The address on the first "From:" line of a forwarded message, else None."""
+	text = html_to_text(content)
+	marker = FORWARD_MARKER.search(text)
+	for line in FORWARDED_FROM.finditer(text, marker.end() if marker else 0):
+		address = EMAIL_ADDRESS.search(line.group(1))
+		if address:
+			return address.group(0).lower()
+	return None
+
+
+def _first_received_content(intake):
+	return frappe.db.get_value(
+		"Communication",
+		{
+			"reference_doctype": DOCTYPE_INVOICE_INTAKE,
+			"reference_name": intake,
+			"sent_or_received": "Received",
+		},
+		"content",
+		order_by="creation asc",
+	)
 
 
 def find_sender_suppliers(email):
@@ -417,19 +495,32 @@ def load_choices(company):
 	projects = frappe.get_all(
 		"Project",
 		filters={"company": company, "status": "Open", "is_active": "Yes"},
-		fields=["name", "project_name", PROJECT_KEYWORDS_FIELD],
+		fields=["name", "project_name", INVOICE_KEYWORDS_FIELD],
 		order_by="project_name asc",
 	)
+	units = get_unit_cost_centers(company)
+	keywords = dict(
+		frappe.get_all(
+			"Cost Center",
+			filters={"name": ["in", [unit["name"] for unit in units]]},
+			fields=["name", INVOICE_KEYWORDS_FIELD],
+			as_list=True,
+		)
+	)
 	cost_centers = [
-		{"name": unit["name"], "cost_center_name": unit["cost_center_name"]}
-		for unit in get_unit_cost_centers(company)
+		{
+			"name": unit["name"],
+			"cost_center_name": unit["cost_center_name"],
+			**({"keywords": keywords[unit["name"]]} if keywords.get(unit["name"]) else {}),
+		}
+		for unit in units
 	]
 	return Choices(
 		projects=[
 			{
 				"name": row.name,
 				"project_name": row.project_name,
-				**({"keywords": row.get(PROJECT_KEYWORDS_FIELD)} if row.get(PROJECT_KEYWORDS_FIELD) else {}),
+				**({"keywords": row.get(INVOICE_KEYWORDS_FIELD)} if row.get(INVOICE_KEYWORDS_FIELD) else {}),
 			}
 			for row in projects
 		],

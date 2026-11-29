@@ -73,6 +73,19 @@ EXTRACTION_SCHEMA = {
 		"gst_amount": _nullable({"type": "number"}),
 		"qst_amount": _nullable({"type": "number"}),
 		"description": {"type": "string"},
+		"items": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"properties": {
+					"description": {"type": "string"},
+					"amount": {"type": "number"},
+					"taxable": {"type": "boolean"},
+				},
+				"required": ["description", "amount", "taxable"],
+				"additionalProperties": False,
+			},
+		},
 		"project": _nullable({"type": "string"}),
 		"project_to_create": _nullable({"type": "string"}),
 		"cost_center": _nullable({"type": "string"}),
@@ -89,6 +102,7 @@ EXTRACTION_SCHEMA = {
 		"gst_amount",
 		"qst_amount",
 		"description",
+		"items",
 		"project",
 		"project_to_create",
 		"cost_center",
@@ -122,11 +136,23 @@ Invoice, Transaction, Commande, Order, Réf. or Ref.
 (YY/MM/DD, DD/MM/YY, MM/DD/YY); the right reading falls on or a few weeks before the \
 received date.
 - currency: ISO code; CAD unless the invoice prints another.
-- grand_total: the total charged, taxes included.
-- gst_amount (TPS/GST/HST), qst_amount (TVQ/QST): the amounts on the printed tax lines. \
-Untaxed purchases, such as most groceries, print no tax line.
-- description: one short line in French naming what was bought, taken from the item lines. \
-Advertising, contests, surveys and loyalty offers on the receipt are not purchases.
+- Part of a receipt can be a personal purchase: the leader says that only some items are for \
+the scouts, or the receipt is marked (circled, highlighted, written beside). The invoice is \
+then those items only, and every amount and the description below are for them.
+- grand_total: the total charged, taxes included; for part of a receipt, the sum of those \
+items, each with the taxes charged on it (taxable items carry a tax code on the receipt), \
+rounded to the cent.
+- gst_amount (TPS/GST/HST), qst_amount (TVQ/QST): the amounts on the printed tax lines; \
+for part of a receipt, the taxes on those items. Untaxed purchases, such as most \
+groceries, print no tax line.
+- description: one short line in French naming what was bought for the scouts, taken from \
+the item lines; an empty string when the items cannot be read. Advertising, contests, surveys and loyalty offers on the receipt are \
+not purchases. The store name is not repeated here.
+- items: each purchased line kept (only the scouts' items for part of a receipt), with a \
+short French description, its amount before taxes (quantity and line discounts applied) and \
+taxable: true when the receipt charges GST/QST on it (a tax code or letter beside the \
+price, or a tax line covering it). A deposit or eco fee is its own item. An empty list \
+when the lines cannot be read. The amounts plus their taxes add up to grand_total.
 - project: every expense belongs to a project, and the leader is the one who knows which. \
 Pick it from what the leader wrote, including answers to numbered questions the \
 treasurer's mailbox sent earlier in the thread, or from a project name printed on the \
@@ -135,7 +161,8 @@ one of them pick that project. With none of these, project is null and the mailb
 the leader.
 - project_to_create: the project name as the leader wrote it when that project is not in \
 the projects list yet (the treasurer will create it); project is then null.
-- cost_center: the scout unit, picked the same way as the project.
+- cost_center: the scout unit, picked the same way as the project, its "keywords" included \
+(e.g. the section name a leader uses: castors, louveteaux, éclaireurs).
 - A later email from the leader that names another project or unit corrects the earlier \
 one: the latest choice wins.
 - notes: in French, a problem the treasurer must act on: several invoices in one email, \
@@ -238,9 +265,21 @@ def validate_extraction(result):
 		raise ExtractionError("is_invoice is not true or false")
 	for key in ("grand_total", "gst_amount", "qst_amount"):
 		value = result[key]
-		if value is not None and (isinstance(value, bool) or not isinstance(value, int | float)):
+		if value is not None and not _is_number(value):
 			raise ExtractionError(f"{key} is not a number")
+	if not isinstance(result["items"], list) or not all(
+		isinstance(item, dict)
+		and _is_number(item.get("amount"))
+		and isinstance(item.get("taxable"), bool)
+		and isinstance(item.get("description"), str)
+		for item in result["items"]
+	):
+		raise ExtractionError("items are not a list of description, amount and taxable")
 	return {key: result[key] for key in EXTRACTION_SCHEMA["required"]}
+
+
+def _is_number(value):
+	return not isinstance(value, bool) and isinstance(value, int | float)
 
 
 def _decode(text):

@@ -15,12 +15,11 @@ frappe.ui.form.on("Scout Invoice Intake", {
 			});
 		}
 
-		if (frm.doc.status !== "Rejected") {
-			frm.add_custom_button(__("Read Again"), () => {
-				frm.call("reprocess").then(() => {
-					frappe.show_alert({ message: __("Reading queued"), indicator: "blue" });
-				});
+		// A Rejected intake is read again once its address is on a Supplier's contact.
+		frm.add_custom_button(__("Read Again"), () => {
+			frm.call("reprocess").then(() => {
+				frappe.show_alert({ message: __("Reading queued"), indicator: "blue" });
 			});
-		}
+		});
 	},
 });
