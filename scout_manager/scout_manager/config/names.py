@@ -42,10 +42,13 @@ TROOP_PROPERTY_SETTER_DOCTYPES = ("Customer", "Customer Group", "Supplier Group"
 
 SERVER_SCRIPT_COTISATION = "Création facture de cotisation"
 SERVER_SCRIPT_LINK_CONTACTS = "lier les contacts au client"
+# Renews hour-long Google OAuth tokens a minute early so the Gmail pull does not fail.
+SERVER_SCRIPT_TOKEN_EXPIRY_MARGIN = "marge expiration jeton Google"
 
 TROOP_SERVER_SCRIPTS = (
 	SERVER_SCRIPT_COTISATION,
 	SERVER_SCRIPT_LINK_CONTACTS,
+	SERVER_SCRIPT_TOKEN_EXPIRY_MARGIN,
 )
 
 TROOP_PRINT_FORMATS = (
