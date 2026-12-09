@@ -234,6 +234,7 @@ class ModelChoice:
 	api_key: str | None = None
 	# The Flow Model's Extra Params, sent with each Mistral call: {"reasoning_effort": "none"}
 	# keeps a reasoning model such as Mistral Large from thinking past the response limit.
+	# Claude reads only {"effort": "low"} from them (default medium).
 	params: dict = field(default_factory=dict)
 
 
@@ -272,14 +273,17 @@ def resolve_model(flow_model):
 	)
 
 
-def extract_invoice(files, thread, choices, flow_model=None, received_on=None, model=None, client=None):
+def extract_invoice(
+	files, thread, choices, flow_model=None, received_on=None, model=None, client=None, usage=None
+):
 	"""Return the extraction as a dict matching EXTRACTION_SCHEMA.
 
 	`flow_model` names the Flow Model to call. Tests pass `model` (a ModelChoice) and a `client`.
+	A `usage` list gets the token counts of a Claude call appended.
 	"""
 	model = model or resolve_model(flow_model)
 	if model.provider == PROVIDER_CLAUDE:
-		result = _extract_with_claude(files, thread, choices, model, client, received_on)
+		result = _extract_with_claude(files, thread, choices, model, client, received_on, usage)
 	elif model.provider == PROVIDER_MISTRAL:
 		result = _extract_with_mistral(files, thread, choices, model, client, received_on)
 	else:
@@ -368,7 +372,7 @@ def get_client(api_key):
 	return anthropic.Anthropic(api_key=api_key)
 
 
-def _extract_with_claude(files, thread, choices, model, client, received_on=None):
+def _extract_with_claude(files, thread, choices, model, client, received_on=None, usage=None):
 	client = client or get_client(model.api_key)
 	response = client.beta.messages.create(
 		model=model.model,
@@ -376,7 +380,7 @@ def _extract_with_claude(files, thread, choices, model, client, received_on=None
 		system=SYSTEM_PROMPT,
 		messages=[{"role": "user", "content": build_user_content(files, thread, choices, received_on)}],
 		output_config={
-			"effort": "medium",
+			"effort": model.params.get("effort", "medium"),
 			"format": {"type": "json_schema", "schema": EXTRACTION_SCHEMA},
 		},
 		# On a safety decline, the API retries the same request on a fallback model.
@@ -384,6 +388,8 @@ def _extract_with_claude(files, thread, choices, model, client, received_on=None
 		fallbacks="default",
 	)
 
+	if usage is not None:
+		usage.append(response.usage.model_dump(exclude_none=True))
 	if response.stop_reason == "refusal":
 		raise ExtractionError("The model declined to read this invoice")
 	if response.stop_reason == "max_tokens":

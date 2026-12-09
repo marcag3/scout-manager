@@ -261,12 +261,25 @@ script (`evaluate.run_cases`, `evaluate.score_cases`). Même prompt pour les tro
 | `mistral-large-latest`, `reasoning_effort: low`, 32 000 jetons (2026-12-09) | 10/13 | 14/16 | 10 | 9 | 9 | 12 | 11 |
 | `claude-sonnet-5-5` | 12/13 | 15/16 | 15 | 14 | 14 | 14 | 12 |
 | `claude-opus-5-5` | 13/13 | 16/16 | 16 | 15 | 15 | 14 | 15 |
+| `claude-opus-5-5`, `effort: low` (2026-12-09) | 13/13 | 16/16 | 16 | 15 | 15 | 14 | 15 |
 
 « Articles cohérents » : les articles plus les taxes donnent le total, ce qu'il faut pour
 qu'ERPNext crée la facture sans le trésorier. Un seul passage par lecteur, sur peu de cas :
 les écarts de quelques points ne sont pas significatifs, celui des articles cohérents l'est.
 Mistral Large n'a pas fini 3 courriels (réponse coupée même à 16 000 jetons, dont les deux de
 Maïgan) et prend de 30 à 120 s par courriel.
+
+Opus en `effort: low` (Extra Params du Flow Model : `{"effort": "low"}`) lit exactement comme en
+`medium` (défaut) et répond en 6 s en moyenne au lieu de 10. Coût mesuré : 0,45 $ pour les 13
+courriels, soit environ 0,035 $ par courriel. L'entrée en fait les trois quarts : 86 000 jetons en
+entrée contre 5 000 en sortie. Une photo de téléphone de 12 Mpx coûte environ 5 000 jetons, une
+image de 1024 × 768 environ 1 300, et le prompt avec les listes environ 3 000.
+
+Photos réduites à 1568 px sur le grand côté (essai du 2026-12-09, `low`, code retiré) : une
+photo de 12 Mpx passe de 5 000 à 2 600 jetons, et les 13 courriels coûtent 0,36 $ au lieu de 0,45 $.
+Totaux, taxes et dates restent justes, mais sur le long reçu du Marché Tradition (photo de
+2160 × 3840), 5 prix d'articles sur 16 sont mal lus : les articles ne donnent plus le total
+(articles cohérents 14 au lieu de 15). On garde les photos en taille réelle.
 
 La réflexion de Mistral Large ne se coupe pas (vérifié le 2026-12-09) : `mistral-large-latest`
 est `mistral-large-4`, un modèle à réflexion, et l'API refuse `reasoning_effort: "none"`

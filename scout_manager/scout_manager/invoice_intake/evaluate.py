@@ -268,10 +268,12 @@ def ocr_files(files, api_key, client=None):
 	return texts
 
 
-def run_cases(cases_dir, flow_model, company=None, ocr=False):
+def run_cases(cases_dir, flow_model, company=None, ocr=False, params=None):
 	"""Read each case folder in one call, as the mailbox would, and save the receipts found.
 
 	With ocr, Mistral OCR reads the files first and the Flow Model gets only that text.
+	`params` override the Flow Model's Extra Params, e.g. {"effort": "low"} for Claude; the
+	reader is then named after them. Claude's token counts are saved with each case.
 	"""
 	from scout_manager.scout_manager.invoice_intake.extractor import resolve_model
 
@@ -279,6 +281,8 @@ def run_cases(cases_dir, flow_model, company=None, ocr=False):
 		company or frappe.defaults.get_global_default("company") or frappe.get_all("Company", pluck="name")[0]
 	)
 	choices = load_choices(company)
+	model = resolve_model(flow_model)
+	model.params = {**model.params, **(params or {})}
 	results = {}
 	for case in sorted(os.listdir(cases_dir)):
 		folder = os.path.join(cases_dir, case)
@@ -292,10 +296,11 @@ def run_cases(cases_dir, flow_model, company=None, ocr=False):
 					files.append(InvoiceFile(file_name, MEDIA_TYPES[extension], stored.read()))
 		received_on = _date_from_name(files[0].file_name) if files else None
 		started = time.monotonic()
+		usage = []
 		try:
 			if ocr:
-				files = ocr_files(files, resolve_model(flow_model).api_key)
-			read = extract_invoice(files, [], choices, flow_model=flow_model, received_on=received_on)
+				files = ocr_files(files, model.api_key)
+			read = extract_invoice(files, [], choices, model=model, received_on=received_on, usage=usage)
 		except Exception as exc:
 			results[case] = {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
 		else:
@@ -304,12 +309,16 @@ def run_cases(cases_dir, flow_model, company=None, ocr=False):
 				"seconds": round(time.monotonic() - started, 1),
 				"receipts": read["receipts"],
 			}
+		if usage:
+			results[case]["usage"] = usage
 		# Values stay out of the output: the truth is written before anyone looks at them.
 		print(f"{case}: {'ERROR' if 'error' in results[case] else 'read'}")
 
 	out_dir = os.path.join(os.path.dirname(os.path.abspath(cases_dir)), "results")
 	os.makedirs(out_dir, exist_ok=True)
 	reader = f"{OCR_MODEL} + {flow_model}" if ocr else flow_model
+	if params:
+		reader += " " + " ".join(f"{key}={value}" for key, value in sorted(params.items()))
 	path = os.path.join(out_dir, f"{frappe.scrub(reader)}.json")
 	with open(path, "w", encoding="utf-8") as out:
 		json.dump({"reader": reader, "cases": results}, out, ensure_ascii=False, indent=1, default=str)
