@@ -60,10 +60,21 @@ def _nullable(schema):
 	return {"anyOf": [schema, {"type": "null"}]}
 
 
-EXTRACTION_SCHEMA = {
+ITEM_SCHEMA = {
 	"type": "object",
 	"properties": {
-		"is_invoice": {"type": "boolean"},
+		"description": {"type": "string"},
+		"amount": {"type": "number"},
+		"taxable": {"type": "boolean"},
+	},
+	"required": ["description", "amount", "taxable"],
+	"additionalProperties": False,
+}
+
+# One store receipt or invoice. An email can carry several: they make one Purchase Invoice.
+RECEIPT_SCHEMA = {
+	"type": "object",
+	"properties": {
 		"supplier_name": _nullable({"type": "string"}),
 		"supplier_tax_id": _nullable({"type": "string"}),
 		"bill_no": _nullable({"type": "string"}),
@@ -72,27 +83,10 @@ EXTRACTION_SCHEMA = {
 		"grand_total": _nullable({"type": "number"}),
 		"gst_amount": _nullable({"type": "number"}),
 		"qst_amount": _nullable({"type": "number"}),
-		"description": {"type": "string"},
-		"items": {
-			"type": "array",
-			"items": {
-				"type": "object",
-				"properties": {
-					"description": {"type": "string"},
-					"amount": {"type": "number"},
-					"taxable": {"type": "boolean"},
-				},
-				"required": ["description", "amount", "taxable"],
-				"additionalProperties": False,
-			},
-		},
-		"project": _nullable({"type": "string"}),
-		"project_to_create": _nullable({"type": "string"}),
-		"cost_center": _nullable({"type": "string"}),
-		"notes": {"type": "string"},
+		"items": {"type": "array", "items": ITEM_SCHEMA},
+		"attachment": _nullable({"type": "integer"}),
 	},
 	"required": [
-		"is_invoice",
 		"supplier_name",
 		"supplier_tax_id",
 		"bill_no",
@@ -101,8 +95,27 @@ EXTRACTION_SCHEMA = {
 		"grand_total",
 		"gst_amount",
 		"qst_amount",
-		"description",
 		"items",
+		"attachment",
+	],
+	"additionalProperties": False,
+}
+
+EXTRACTION_SCHEMA = {
+	"type": "object",
+	"properties": {
+		"is_invoice": {"type": "boolean"},
+		"receipts": {"type": "array", "items": RECEIPT_SCHEMA},
+		"description": {"type": "string"},
+		"project": _nullable({"type": "string"}),
+		"project_to_create": _nullable({"type": "string"}),
+		"cost_center": _nullable({"type": "string"}),
+		"notes": {"type": "string"},
+	},
+	"required": [
+		"is_invoice",
+		"receipts",
+		"description",
 		"project",
 		"project_to_create",
 		"cost_center",
@@ -126,13 +139,21 @@ in the emails. A value you cannot find or cannot read is null.
 because it is the same thing, not a likely one.
 
 Fields:
-- is_invoice: true for any invoice or receipt that lists purchased items, including a cash \
-register or card payment receipt; false for any other document.
+- is_invoice: true when the attachments hold an invoice or receipt that lists purchased \
+items, including a cash register or card payment receipt; false for any other document.
+- receipts: one entry per receipt or invoice in the attachments. One photo can show several \
+receipts side by side, some upside down: read each one on its own, its lines never mixed with \
+another's. A receipt on several photos or pages, or a card payment slip for a receipt that \
+is also attached, is one entry. The leader is paid back for all of them in one invoice. The \
+fields below, down to attachment, are per receipt.
+- attachment: the number of the attached file the receipt is on, from the attachments list \
+(1 is the first); for a receipt on several files, the first of them.
 - supplier_name, supplier_tax_id: the store or business as printed. The tax id is the \
 GST/HST number (e.g. 123456789RT0001), else the QST number.
 - bill_no: the number that identifies the sale, printed beside a label such as Facture, \
 Invoice, Transaction, Commande, Order, Réf. or Ref.
-- bill_date: the purchase date, YYYY-MM-DD. Receipts print dates in several orders \
+- bill_date: the purchase date, YYYY-MM-DD, printed on the receipt or, when it is not, written \
+by the leader in an email. Receipts print dates in several orders \
 (YY/MM/DD, DD/MM/YY, MM/DD/YY); the right reading falls on or a few weeks before the \
 received date.
 - currency: ISO code; CAD unless the invoice prints another.
@@ -145,8 +166,8 @@ rounded to the cent.
 - gst_amount (TPS/GST/HST), qst_amount (TVQ/QST): the amounts on the printed tax lines; \
 for part of a receipt, the taxes on those items. Untaxed purchases, such as most \
 groceries, print no tax line.
-- description: one short line in French naming what was bought for the scouts, taken from \
-the item lines; an empty string when the items cannot be read. Advertising, contests, surveys and loyalty offers on the receipt are \
+- description: one short line in French naming what was bought for the scouts, across \
+all the receipts, taken from the item lines; an empty string when the items cannot be read. Advertising, contests, surveys and loyalty offers on the receipt are \
 not purchases. The store name is not repeated here.
 - items: each purchased line kept (only the scouts' items for part of a receipt), with a \
 short French description, its amount before taxes (quantity and line discounts applied) and \
@@ -165,8 +186,8 @@ the projects list yet (the treasurer will create it); project is then null.
 (e.g. the section name a leader uses: castors, louveteaux, éclaireurs).
 - A later email from the leader that names another project or unit corrects the earlier \
 one: the latest choice wins.
-- notes: in French, a problem the treasurer must act on: several invoices in one email, \
-unreadable handwriting, a total that does not add up. Empty string when there is none.
+- notes: in French, a problem the treasurer must act on: unreadable handwriting, a total \
+that does not add up. Empty string when there is none.
 """
 
 
@@ -178,8 +199,9 @@ def _thread_text(thread):
 	return "\n".join(parts) or "(no email text)"
 
 
-def context_text(thread, choices, received_on=None):
-	"""The text that follows the files: received date, choice lists, then the email thread."""
+def context_text(thread, choices, received_on=None, files=()):
+	"""The text that follows the files: received date, attachments, choice lists, then the thread."""
+	attachments = "\n".join(f"{index}. {file.file_name}" for index, file in enumerate(files, start=1))
 	lists = {
 		"projects": choices.projects,
 		"cost_centers": choices.cost_centers,
@@ -187,12 +209,18 @@ def context_text(thread, choices, received_on=None):
 	received_on = received_on or frappe.utils.today()
 	return (
 		f"<received_date>{received_on}</received_date>\n\n"
+		+ f"<attachments>\n{attachments or '(none)'}\n</attachments>\n\n"
 		+ "<lists>\n"
 		+ json.dumps(lists, ensure_ascii=False, sort_keys=True, indent=1)
 		+ "\n</lists>\n\n<thread>\n"
 		+ _thread_text(thread)
-		+ "\n</thread>\n\nExtract the invoice values."
+		+ "\n</thread>\n\nExtract the values of every receipt."
 	)
+
+
+def _attachment_text(file):
+	"""A text attachment, such as the OCR of a photo, given to the model as text."""
+	return f'<attachment name="{file.file_name}">\n{file.content.decode("utf-8")}\n</attachment>'
 
 
 def _b64(content):
@@ -204,6 +232,9 @@ class ModelChoice:
 	provider: str
 	model: str
 	api_key: str | None = None
+	# The Flow Model's Extra Params, sent with each Mistral call: {"reasoning_effort": "none"}
+	# keeps a reasoning model such as Mistral Large from thinking past the response limit.
+	params: dict = field(default_factory=dict)
 
 
 def model_provider(flow_model):
@@ -236,7 +267,9 @@ def resolve_model(flow_model):
 	if not config.get("api_key"):
 		raise ExtractionError(f"Flow Model {flow_model} has no API key: set one on it or its Flow Provider")
 	model = config["model"].removeprefix(f"{provider}/")
-	return ModelChoice(provider=provider, model=model, api_key=config["api_key"])
+	return ModelChoice(
+		provider=provider, model=model, api_key=config["api_key"], params=config.get("model_params") or {}
+	)
 
 
 def extract_invoice(files, thread, choices, flow_model=None, received_on=None, model=None, client=None):
@@ -263,19 +296,36 @@ def validate_extraction(result):
 		raise ExtractionError(f"The model left out: {', '.join(missing)}")
 	if not isinstance(result["is_invoice"], bool):
 		raise ExtractionError("is_invoice is not true or false")
+	if not isinstance(result["receipts"], list):
+		raise ExtractionError("receipts is not a list")
+	return {
+		**{key: result[key] for key in EXTRACTION_SCHEMA["required"]},
+		"receipts": [_validate_receipt(receipt) for receipt in result["receipts"]],
+	}
+
+
+def _validate_receipt(receipt):
+	if not isinstance(receipt, dict):
+		raise ExtractionError("A receipt is not a JSON object")
+	missing = [key for key in RECEIPT_SCHEMA["required"] if key not in receipt]
+	if missing:
+		raise ExtractionError(f"The model left out of a receipt: {', '.join(missing)}")
 	for key in ("grand_total", "gst_amount", "qst_amount"):
-		value = result[key]
+		value = receipt[key]
 		if value is not None and not _is_number(value):
 			raise ExtractionError(f"{key} is not a number")
-	if not isinstance(result["items"], list) or not all(
+	if not isinstance(receipt["items"], list) or not all(
 		isinstance(item, dict)
 		and _is_number(item.get("amount"))
 		and isinstance(item.get("taxable"), bool)
 		and isinstance(item.get("description"), str)
-		for item in result["items"]
+		for item in receipt["items"]
 	):
 		raise ExtractionError("items are not a list of description, amount and taxable")
-	return {key: result[key] for key in EXTRACTION_SCHEMA["required"]}
+	attachment = receipt["attachment"]
+	if attachment is not None and (isinstance(attachment, bool) or not isinstance(attachment, int)):
+		raise ExtractionError("attachment is not a number")
+	return {key: receipt[key] for key in RECEIPT_SCHEMA["required"]}
 
 
 def _is_number(value):
@@ -298,6 +348,9 @@ def build_user_content(files, thread, choices, received_on=None):
 	"""Claude content blocks for the single user turn: the files first, then the context."""
 	blocks = []
 	for file in files:
+		if file.media_type.startswith("text/"):
+			blocks.append({"type": "text", "text": _attachment_text(file)})
+			continue
 		block_type = "document" if file.media_type == "application/pdf" else "image"
 		blocks.append(
 			{
@@ -305,7 +358,7 @@ def build_user_content(files, thread, choices, received_on=None):
 				"source": {"type": "base64", "media_type": file.media_type, "data": _b64(file.content)},
 			}
 		)
-	blocks.append({"type": "text", "text": context_text(thread, choices, received_on)})
+	blocks.append({"type": "text", "text": context_text(thread, choices, received_on, files)})
 	return blocks
 
 
@@ -358,11 +411,13 @@ def build_mistral_messages(files, thread, choices, received_on=None):
 	content = []
 	for file in files:
 		data_url = f"data:{file.media_type};base64,{_b64(file.content)}"
-		if file.media_type == "application/pdf":
+		if file.media_type.startswith("text/"):
+			content.append({"type": "text", "text": _attachment_text(file)})
+		elif file.media_type == "application/pdf":
 			content.append({"type": "document_url", "document_url": data_url})
 		else:
 			content.append({"type": "image_url", "image_url": data_url})
-	content.append({"type": "text", "text": context_text(thread, choices, received_on)})
+	content.append({"type": "text", "text": context_text(thread, choices, received_on, files)})
 	return [
 		{"role": "system", "content": SYSTEM_PROMPT},
 		{"role": "user", "content": content},
@@ -397,8 +452,7 @@ def _extract_with_mistral(files, thread, choices, model, client, received_on=Non
 			"type": "json_schema",
 			"json_schema": {"name": "invoice_extraction", "schema": MISTRAL_SCHEMA, "strict": True},
 		},
-		max_tokens=4000,
-		temperature=0,
+		**{"max_tokens": 4000, "temperature": 0, **model.params},
 	)
 
 	if not response.choices:

@@ -111,7 +111,8 @@ def build_purchase_invoice(intake, settings):
 		lines = [
 			{
 				"rate": item.amount,
-				"description": item_description(intake, item.description) or settings.expense_item,
+				"description": item_description(intake, item.description, item.store)
+				or settings.expense_item,
 				"item_tax_template": None if item.taxable else settings.untaxed_item_tax_template,
 			}
 			for item in intake.items
@@ -156,9 +157,13 @@ def total_gap(pi, intake):
 	return gap if abs(gap) > TOTAL_TOLERANCE else 0
 
 
-def item_description(intake, items=None):
-	"""The store, then what was bought when it was read: « Walmart — Marqueurs »."""
-	return " — ".join(part for part in (intake.supplier_name_raw, items or intake.description) if part)
+def item_description(intake, items=None, store=None):
+	"""The store, then what was bought when it was read: « Walmart — Marqueurs ».
+
+	An item read from one of several receipts names its own store.
+	"""
+	store = store or intake.supplier_name_raw
+	return " — ".join(part for part in (store, items or intake.description) if part)
 
 
 def is_from_intake_sender(communication_sender, intake_sender):
@@ -171,11 +176,14 @@ def intake_files(intake_name):
 	"""Files received with the intake: on the sender's emails, or attached to the intake by hand.
 
 	Frappe files any email whose subject carries "(#<intake>)" on the intake: attachments from
-	another address are left out.
+	another address are left out. Once the leader was asked to send the photos again, the
+	photos received after that replace the earlier ones; an answer without photos keeps them.
 	"""
-	intake_sender = frappe.db.get_value(DOCTYPE_INVOICE_INTAKE, intake_name, "sender")
+	intake_sender, retake_after = frappe.db.get_value(
+		DOCTYPE_INVOICE_INTAKE, intake_name, ["sender", "retake_after"]
+	)
 	communications = [
-		row.name
+		row
 		for row in frappe.get_all(
 			"Communication",
 			filters={
@@ -183,19 +191,25 @@ def intake_files(intake_name):
 				"reference_name": intake_name,
 				"sent_or_received": "Received",
 			},
-			fields=["name", "sender"],
+			fields=["name", "sender", "creation"],
 		)
 		if is_from_intake_sender(row.sender, intake_sender)
 	]
+	fields = ["name", "file_name", "file_url", "file_size", "creation"]
 	files = frappe.get_all(
 		"File",
 		filters={"attached_to_doctype": DOCTYPE_INVOICE_INTAKE, "attached_to_name": intake_name},
-		fields=["name", "file_name", "file_url", "file_size", "creation"],
+		fields=fields,
 	)
+	sent_on = {row.name: row.creation for row in communications}
 	if communications:
 		files += frappe.get_all(
 			"File",
-			filters={"attached_to_doctype": "Communication", "attached_to_name": ["in", communications]},
-			fields=["name", "file_name", "file_url", "file_size", "creation"],
+			filters={"attached_to_doctype": "Communication", "attached_to_name": ["in", list(sent_on)]},
+			fields=[*fields, "attached_to_name"],
 		)
+	asked_after = retake_after and frappe.db.get_value("Communication", retake_after, "creation")
+	if asked_after:
+		retaken = [file for file in files if (sent_on.get(file.get("attached_to_name")) or file.creation) > asked_after]
+		files = retaken or files
 	return sorted(files, key=lambda file: file.creation)

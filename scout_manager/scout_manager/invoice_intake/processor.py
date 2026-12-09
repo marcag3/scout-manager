@@ -196,6 +196,17 @@ def _process(doc, settings, extractor):
 		_needs_review(doc, "The attachment does not look like an invoice")
 		return
 
+	retakes = photos_to_retake(result.get("receipts") or [], files)
+	if retakes:
+		if _follow_ups_left(doc, settings):
+			messages.ask_for_retake(doc, settings, retakes)
+			doc.follow_up_count += 1
+			doc.retake_after = _latest_received_communication(doc.name)
+			doc.status = "Awaiting Info"
+		else:
+			_needs_review(doc, "; ".join(retake.reason for retake in retakes))
+		return
+
 	if not doc.project and doc.project_to_create:
 		_needs_review(doc, f"Project to create: {doc.project_to_create}")
 		return
@@ -303,27 +314,17 @@ def apply_extraction(doc, result, choices, received_on=None):
 	previous_notes = cstr(json.loads(doc.extracted_json or "{}").get("notes")).strip()
 	doc.extracted_json = json.dumps(result, ensure_ascii=False, indent=1, sort_keys=True)
 
-	doc.supplier_name_raw = cstr(result.get("supplier_name"))[:140] or None
-	doc.supplier_tax_id_raw = cstr(result.get("supplier_tax_id"))[:140] or None
-	doc.bill_no = cstr(result.get("bill_no"))[:140] or None
-	doc.bill_date = plausible_bill_date(_safe_date(result.get("bill_date")), received_on)
-	currency = cstr(result.get("currency")).upper()
-	doc.currency = currency if currency and frappe.db.exists("Currency", currency) else None
-	doc.grand_total = flt(result.get("grand_total")) or None
-	doc.gst_amount = flt(result.get("gst_amount")) or None
-	doc.qst_amount = flt(result.get("qst_amount")) or None
+	invoice = merge_receipts(result.get("receipts") or [], received_on)
+	doc.supplier_name_raw = invoice.supplier_name[:140] or None
+	doc.supplier_tax_id_raw = invoice.supplier_tax_id[:140] or None
+	doc.bill_no = invoice.bill_no[:140] or None
+	doc.bill_date = invoice.bill_date
+	doc.currency = invoice.currency if invoice.currency and frappe.db.exists("Currency", invoice.currency) else None
+	doc.grand_total = invoice.grand_total
+	doc.gst_amount = invoice.gst_amount
+	doc.qst_amount = invoice.qst_amount
 	doc.description = cstr(result.get("description"))[:500] or None
-	doc.set(
-		"items",
-		[
-			{
-				"description": cstr(item["description"])[:140],
-				"amount": flt(item["amount"]),
-				"taxable": item["taxable"],
-			}
-			for item in result.get("items") or []
-		],
-	)
+	doc.set("items", invoice["items"])
 	doc.project = _pick(result.get("project"), choices.projects)
 	doc.project_to_create = None if doc.project else cstr(result.get("project_to_create"))[:140] or None
 	# Without a unit in the emails, the unit of the leader's Supplier Group.
@@ -333,6 +334,82 @@ def apply_extraction(doc, result, choices, received_on=None):
 	notes = cstr(result.get("notes")).strip()
 	if notes and notes != previous_notes:
 		doc.add_comment("Comment", text=frappe.utils.escape_html(f"Lecture automatique : {notes}"))
+
+
+def photos_to_retake(receipts, files):
+	"""What the leader must photograph again: one receipt per photo, with its date visible.
+
+	A PDF may hold several invoices; a photo of several receipts side by side is misread.
+	"""
+	retakes = []
+	on_photo = {}
+	for receipt in receipts:
+		index = receipt.get("attachment")
+		if isinstance(index, int) and 1 <= index <= len(files) and files[index - 1].media_type.startswith("image/"):
+			on_photo.setdefault(index, []).append(receipt)
+	for index, found in sorted(on_photo.items()):
+		if len(found) > 1:
+			name = files[index - 1].file_name
+			retakes.append(
+				frappe._dict(
+					reason=f"Several receipts on {name}",
+					message=f"La photo « {name} » montre plusieurs reçus.",
+				)
+			)
+	for receipt in receipts:
+		if not receipt.get("bill_date"):
+			store = cstr(receipt.get("supplier_name")).strip()
+			retakes.append(
+				frappe._dict(
+					reason=f"No date on the receipt of {store or 'a store'}",
+					message=f"La date du reçu{f' de {store}' if store else ''} ne se voit pas.",
+				)
+			)
+	return retakes
+
+
+def merge_receipts(receipts, received_on=None):
+	"""The receipts of one email as one invoice: the leader is paid back for all of them.
+
+	Totals and taxes add up; a receipt whose total was not read leaves the total unread, so
+	the treasurer looks. The date is the latest purchase. With several stores, each item keeps
+	its store for the Purchase Invoice line.
+	"""
+	several = len(receipts) > 1
+
+	def joined(key, separator):
+		return separator.join(dict.fromkeys(cstr(r.get(key)).strip() for r in receipts if r.get(key)))
+
+	def total(key, required=False):
+		values = [r.get(key) for r in receipts]
+		if required and (not values or any(value is None for value in values)):
+			return None
+		return flt(sum(flt(value) for value in values if value is not None), 2) or None
+
+	dates = [plausible_bill_date(_safe_date(r.get("bill_date")), received_on) for r in receipts]
+	dates = [day for day in dates if day]
+	currencies = list(dict.fromkeys(cstr(r.get("currency")).upper() for r in receipts if r.get("currency")))
+	return frappe._dict(
+		supplier_name=joined("supplier_name", ", "),
+		supplier_tax_id="" if several else joined("supplier_tax_id", ""),
+		bill_no=joined("bill_no", " / "),
+		bill_date=max(dates) if dates else None,
+		# Receipts in another currency than the company's go to the treasurer (review_reasons).
+		currency=next((c for c in currencies if c != "CAD"), currencies[0] if currencies else ""),
+		grand_total=total("grand_total", required=True),
+		gst_amount=total("gst_amount"),
+		qst_amount=total("qst_amount"),
+		items=[
+			{
+				"store": cstr(receipt.get("supplier_name"))[:140] if several else None,
+				"description": cstr(item["description"])[:140],
+				"amount": flt(item["amount"]),
+				"taxable": item["taxable"],
+			}
+			for receipt in receipts
+			for item in receipt.get("items") or []
+		],
+	)
 
 
 def _pick(value, options):

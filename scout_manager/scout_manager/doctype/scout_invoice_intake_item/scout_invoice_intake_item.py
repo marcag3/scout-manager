@@ -15,6 +15,7 @@ class ScoutInvoiceIntakeItem(Document):
 		parent: DF.Data
 		parentfield: DF.Data
 		parenttype: DF.Data
+		store: DF.Data | None
 		taxable: DF.Check
 	# end: auto-generated types
 

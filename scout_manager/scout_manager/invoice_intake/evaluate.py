@@ -25,7 +25,12 @@ from scout_manager.scout_manager.invoice_intake.extractor import (
 	InvoiceFile,
 	extract_invoice,
 )
-from scout_manager.scout_manager.invoice_intake.processor import load_choices
+from scout_manager.scout_manager.invoice_intake.processor import (
+	_safe_date,
+	load_choices,
+	merge_receipts,
+	plausible_bill_date,
+)
 
 MAX_BYTES = 10 * 1024 * 1024
 
@@ -117,8 +122,11 @@ def read_folder(folder, flow_model, company=None):
 			)
 		started = time.monotonic()
 		try:
-			read = extract_invoice(
-				[invoice], [], choices, flow_model=flow_model, received_on=_date_from_name(file_name)
+			read = _flat(
+				extract_invoice(
+					[invoice], [], choices, flow_model=flow_model, received_on=_date_from_name(file_name)
+				),
+				_date_from_name(file_name),
 			)
 		except Exception as exc:
 			entry = {"file": file_name, "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
@@ -142,6 +150,17 @@ def read_folder(folder, flow_model, company=None):
 	return len(results)
 
 
+def _flat(result, received_on):
+	"""The extraction with its receipts merged, as the intake records it."""
+	invoice = merge_receipts(result["receipts"], received_on)
+	return {
+		**{key: value for key, value in result.items() if key != "receipts"},
+		**invoice,
+		"bill_date": str(invoice.bill_date) if invoice.bill_date else None,
+		"receipts": len(result["receipts"]),
+	}
+
+
 def compare(flow_model, limit=5, company=None):
 	company = (
 		company or frappe.defaults.get_global_default("company") or frappe.get_all("Company", pluck="name")[0]
@@ -153,12 +172,15 @@ def compare(flow_model, limit=5, company=None):
 		started = time.monotonic()
 		entry = {"purchase_invoice": row.name, "file": row.file.file_name}
 		try:
-			read = extract_invoice(
-				[_read_file(row.file)],
-				[],
-				choices,
-				flow_model=flow_model,
-				received_on=row.posting_date,
+			read = _flat(
+				extract_invoice(
+					[_read_file(row.file)],
+					[],
+					choices,
+					flow_model=flow_model,
+					received_on=row.posting_date,
+				),
+				row.posting_date,
 			)
 		except (ExtractionError, Exception) as exc:
 			entry["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
@@ -214,3 +236,203 @@ def compare(flow_model, limit=5, company=None):
 		json.dump({"summary": summary, "results": results}, out, ensure_ascii=False, indent=1, default=str)
 	print(f"Details: {path}")
 	return summary
+
+
+# Blind comparison: each case is one email (a folder of files); truth.csv holds the values
+# mag read on the photos. run_cases records what a reader found without printing it, and
+# score_cases compares every recorded reader with the truth.
+
+CENT = 0.005
+COHERENCE_TOLERANCE = 0.05
+
+
+OCR_MODEL = "mistral-ocr-latest"
+
+
+def ocr_files(files, api_key, client=None):
+	"""Each file as the Markdown text Mistral OCR reads on it, pages joined."""
+	from scout_manager.scout_manager.invoice_intake.extractor import _b64, get_mistral_client
+
+	client = client or get_mistral_client(api_key)
+	texts = []
+	for file in files:
+		data_url = f"data:{file.media_type};base64,{_b64(file.content)}"
+		document = (
+			{"type": "document_url", "document_url": data_url}
+			if file.media_type == "application/pdf"
+			else {"type": "image_url", "image_url": data_url}
+		)
+		response = client.ocr.process(model=OCR_MODEL, document=document)
+		markdown = "\n\n".join(page.markdown for page in response.pages)
+		texts.append(InvoiceFile(f"{file.file_name}.md", "text/markdown", markdown.encode("utf-8")))
+	return texts
+
+
+def run_cases(cases_dir, flow_model, company=None, ocr=False):
+	"""Read each case folder in one call, as the mailbox would, and save the receipts found.
+
+	With ocr, Mistral OCR reads the files first and the Flow Model gets only that text.
+	"""
+	from scout_manager.scout_manager.invoice_intake.extractor import resolve_model
+
+	company = (
+		company or frappe.defaults.get_global_default("company") or frappe.get_all("Company", pluck="name")[0]
+	)
+	choices = load_choices(company)
+	results = {}
+	for case in sorted(os.listdir(cases_dir)):
+		folder = os.path.join(cases_dir, case)
+		if not os.path.isdir(folder):
+			continue
+		files = []
+		for file_name in sorted(os.listdir(folder)):
+			extension = file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
+			if extension in MEDIA_TYPES:
+				with open(os.path.join(folder, file_name), "rb") as stored:
+					files.append(InvoiceFile(file_name, MEDIA_TYPES[extension], stored.read()))
+		received_on = _date_from_name(files[0].file_name) if files else None
+		started = time.monotonic()
+		try:
+			if ocr:
+				files = ocr_files(files, resolve_model(flow_model).api_key)
+			read = extract_invoice(files, [], choices, flow_model=flow_model, received_on=received_on)
+		except Exception as exc:
+			results[case] = {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+		else:
+			results[case] = {
+				"received_on": str(received_on) if received_on else None,
+				"seconds": round(time.monotonic() - started, 1),
+				"receipts": read["receipts"],
+			}
+		# Values stay out of the output: the truth is written before anyone looks at them.
+		print(f"{case}: {'ERROR' if 'error' in results[case] else 'read'}")
+
+	out_dir = os.path.join(os.path.dirname(os.path.abspath(cases_dir)), "results")
+	os.makedirs(out_dir, exist_ok=True)
+	reader = f"{OCR_MODEL} + {flow_model}" if ocr else flow_model
+	path = os.path.join(out_dir, f"{frappe.scrub(reader)}.json")
+	with open(path, "w", encoding="utf-8") as out:
+		json.dump({"reader": reader, "cases": results}, out, ensure_ascii=False, indent=1, default=str)
+	print(f"Saved, not shown: {path}")
+	return path
+
+
+def _amount(value, line, column):
+	"""A typed amount, with a decimal point; empty is 0."""
+	value = (value or "").strip()
+	if not value:
+		return 0.0
+	try:
+		return float(value)
+	except ValueError:
+		raise ValueError(f"truth.csv line {line}: {column} {value!r} is not a number like 16.64") from None
+
+
+def read_truth(path):
+	"""truth.csv in UTF-8: one row per receipt, amounts with a decimal point."""
+	import csv
+
+	truth = {}
+	with open(path, encoding="utf-8") as stored:
+		for line, row in enumerate(csv.DictReader(stored), start=2):
+			case = (row.get("case") or "").strip()
+			if not case or not (row.get("total") or "").strip():
+				continue
+			truth.setdefault(case, []).append(
+				{
+					"store": (row.get("store") or "").strip(),
+					"date": (row.get("date") or "").strip() or None,
+					"total": _amount(row["total"], line, "total"),
+					"gst": _amount(row.get("gst"), line, "gst"),
+					"qst": _amount(row.get("qst"), line, "qst"),
+				}
+			)
+	return truth
+
+
+def _money_equal(a, b):
+	return abs(flt(a) - flt(b)) < CENT
+
+
+def _coherent(receipt):
+	"""Items before taxes plus the taxes make the total: what ERPNext's check needs."""
+	if receipt.get("grand_total") is None:
+		return False
+	items = sum(flt(item.get("amount")) for item in receipt.get("items") or [])
+	taxes = flt(receipt.get("gst_amount")) + flt(receipt.get("qst_amount"))
+	return abs(items + taxes - flt(receipt["grand_total"])) <= COHERENCE_TOLERANCE
+
+
+def score_case(truth, receipts, received_on=None):
+	"""Counts for one case: each true receipt is paired with the read one closest in total."""
+	unused = list(receipts)
+	counts = {
+		"cases": 1,
+		"count_ok": int(len(receipts) == len(truth)),
+		"invoice_total_ok": 0,
+		"receipts": len(truth),
+		"found": 0,
+		"total_ok": 0,
+		"gst_ok": 0,
+		"qst_ok": 0,
+		"dates": 0,
+		"date_ok": 0,
+		"coherent": 0,
+		"extra": max(len(receipts) - len(truth), 0),
+	}
+	for expected in truth:
+		candidates = [r for r in unused if r.get("grand_total") is not None]
+		if not candidates:
+			continue
+		read = min(candidates, key=lambda r: abs(flt(r["grand_total"]) - expected["total"]))
+		unused.remove(read)
+		counts["found"] += 1
+		counts["total_ok"] += _money_equal(read["grand_total"], expected["total"])
+		counts["gst_ok"] += _money_equal(read.get("gst_amount"), expected["gst"])
+		counts["qst_ok"] += _money_equal(read.get("qst_amount"), expected["qst"])
+		counts["coherent"] += _coherent(read)
+		if expected["date"]:
+			counts["dates"] += 1
+			# The date the intake records: an ambiguous one is read in the plausible order.
+			recorded = plausible_bill_date(_safe_date(read.get("bill_date")), received_on)
+			counts["date_ok"] += bool(_same_date(recorded, expected["date"]))
+	invoice = merge_receipts(receipts, received_on)
+	counts["invoice_total_ok"] = int(
+		invoice.grand_total is not None
+		and _money_equal(invoice.grand_total, sum(expected["total"] for expected in truth))
+	)
+	return counts
+
+
+def score_cases(eval_dir):
+	"""Compare every reader in results/ with truth.csv and print one line per reader."""
+	truth = read_truth(os.path.join(eval_dir, "truth.csv"))
+	results_dir = os.path.join(eval_dir, "results")
+	report = {}
+	for name in sorted(os.listdir(results_dir)):
+		if not name.endswith(".json"):
+			continue
+		with open(os.path.join(results_dir, name), encoding="utf-8") as stored:
+			recorded = json.load(stored)
+		totals, errors, missing = {}, 0, []
+		for case, expected in truth.items():
+			read = recorded["cases"].get(case)
+			if not read:
+				missing.append(case)
+				continue
+			if "error" in read:
+				errors += 1
+				read = {"receipts": []}
+			for key, value in score_case(expected, read["receipts"], read.get("received_on")).items():
+				totals[key] = totals.get(key, 0) + value
+		report[recorded["reader"]] = {**totals, "errors": errors, "missing": missing}
+		t = totals
+		print(
+			f"{recorded['reader']}: factures justes {t.get('invoice_total_ok', 0)}/{t.get('cases', 0)}, "
+			f"nombre de reçus {t.get('count_ok', 0)}/{t.get('cases', 0)}, "
+			f"reçus trouvés {t.get('found', 0)}/{t.get('receipts', 0)} (+{t.get('extra', 0)} en trop), "
+			f"totaux {t.get('total_ok', 0)}, TPS {t.get('gst_ok', 0)}, TVQ {t.get('qst_ok', 0)}, "
+			f"dates {t.get('date_ok', 0)}/{t.get('dates', 0)}, articles cohérents {t.get('coherent', 0)}, "
+			f"erreurs {errors}" + (f", cas absents {', '.join(missing)}" if missing else "")
+		)
+	return report

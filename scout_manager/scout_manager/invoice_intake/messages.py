@@ -124,6 +124,37 @@ def ask_for_attachment(intake, settings):
 	)
 
 
+PHOTO_RULES = (
+	"<b>Pour des photos faciles à lire :</b><br>"
+	"- un reçu par photo;<br>"
+	"- le reçu à l'endroit, en entier, bien à plat et éclairé;<br>"
+	"- la date et le total lisibles."
+)
+
+
+def ask_for_retake(intake, settings, retakes):
+	"""Photos the mailbox cannot read well: the leader sends them again, following the rules."""
+	several = any("plusieurs reçus" in retake.message for retake in retakes)
+	sections = [
+		_greeting(intake),
+		"J'ai bien reçu ton courriel, mais je ne peux pas lire certaines photos correctement :<br>"
+		+ "<br>".join(f"- {escape_html(retake.message)}" for retake in retakes),
+		PHOTO_RULES,
+	]
+	if several:
+		sections.append(
+			"Réponds à ce courriel en joignant de nouveau <b>toutes</b> les photos de cette dépense : "
+			"elles remplaceront les précédentes."
+		)
+	else:
+		sections.append(
+			"Réponds à ce courriel avec une photo où la date se voit. Si la date n'est pas imprimée "
+			"sur le reçu, écris-la dans ta réponse. De nouvelles photos remplaceront les précédentes."
+		)
+	sections.append("Merci!<br>La trésorerie")
+	_send(intake, settings, "<br><br>".join(sections))
+
+
 def confirm_received(intake, settings, choices, corrected=False):
 	opening = (
 		f"C'est corrigé : ta facture {_invoice_summary(intake)} est maintenant classée ainsi :"

@@ -35,6 +35,7 @@ class ScoutInvoiceIntake(Document):
 		project_to_create: DF.Data | None
 		purchase_invoice: DF.Link | None
 		qst_amount: DF.Currency
+		retake_after: DF.Link | None
 		review_reason: DF.SmallText | None
 		sender: DF.Data | None
 		status: DF.Literal["Received", "Awaiting Info", "Needs Review", "Created", "Rejected", "Error"]

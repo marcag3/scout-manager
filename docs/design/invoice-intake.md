@@ -128,6 +128,20 @@ sans réponse utilisable, la facture passe au trésorier.
   ou que c'est marqué sur le reçu, la facture ne porte que sur ces articles : le total, la
   TPS, la TVQ et la description sont les leurs (taxes calculées par le modèle d'après les
   codes de taxe du reçu). Le total du reçu entier n'est pas gardé.
+- **Plusieurs reçus dans un courriel** (sur des photos séparées ou côte à côte sur une même
+  photo) : le chef est remboursé de tous en **une seule** Purchase Invoice. Le modèle lit
+  chaque reçu à part (liste `receipts`), et le code les additionne : total, TPS et TVQ
+  additionnés, date du dernier achat, numéros joints par « / », magasins joints par « , ».
+  Chaque article garde son magasin (colonne *Store* de la fiche), repris dans la ligne de la
+  facture. Un reçu dont le total n'a pas été lu laisse le total vide : la fiche passe au
+  trésorier.
+- **Un reçu par photo, date visible** : quand une photo montre plusieurs reçus, ou que la
+  date d'un reçu ne se voit pas, le chef reçoit une demande de reprise avec les consignes
+  (un reçu par photo, à l'endroit, en entier, date et total lisibles) au lieu que la fiche
+  passe au trésorier. Le modèle dit sur quelle pièce jointe est chaque reçu (`attachment`).
+  Les photos reçues après la demande (`retake_after`) remplacent les précédentes ; une
+  réponse sans photo (la date écrite dans le courriel) garde les photos déjà reçues. Un PDF
+  peut contenir plusieurs factures. Sans relance restante, la fiche passe au trésorier.
 - La description de la ligne est « magasin — articles », ou le magasin seul si les articles
   ne se lisent pas ; elle est reprise dans les remarques.
 - **Taxes calculées par ERPNext** (quand les réglages ont un *Purchase Taxes and Charges
@@ -231,3 +245,33 @@ comparées à l'œil avec les photos. Script : `invoice_intake/evaluate.py` (`re
 Les prompts ont été ajustés sur ces mêmes reçus : les résultats sont donc optimistes. La TPS/TVQ
 varie d'un essai à l'autre ; les totaux et les dates sont restés justes sur les trois derniers essais. À refaire
 sur d'autres factures avant de se fier aux chiffres. Claude n'a pas été essayé (pas de clé).
+
+## Comparaison à l'aveugle du 2026-12-08 (13 courriels, 16 reçus)
+
+Cas : les 5 reçus de l'essai du 2026-11-28, 6 factures de la prod tirées au hasard, le
+courriel de Maïgan (deux photos, dont une avec deux reçus côte à côte) et cette photo seule.
+Valeurs exactes saisies par mag sur les photos avant de voir les lectures ; pointage par
+script (`evaluate.run_cases`, `evaluate.score_cases`). Même prompt pour les trois lecteurs.
+
+| Lecteur | Factures justes | Reçus trouvés | Totaux | TPS | TVQ | Dates | Articles cohérents |
+|---|---|---|---|---|---|---|---|
+| `mistral-medium-latest` | 11/13 | 15/16 | 14 | 8 | 7 | 14 | 5 |
+| Mistral OCR puis `mistral-medium-latest` | 12/13 | 15/16 | 15 | 13 | 14 | 9 | 9 |
+| `mistral-large-latest` (limite de réponse relevée à 16 000 jetons) | 10/13 | 10/16 | 10 | 9 | 9 | 9 | 9 |
+| `mistral-large-latest`, `reasoning_effort: low`, 32 000 jetons (2026-12-09) | 10/13 | 14/16 | 10 | 9 | 9 | 12 | 11 |
+| `claude-sonnet-5-5` | 12/13 | 15/16 | 15 | 14 | 14 | 14 | 12 |
+| `claude-opus-5-5` | 13/13 | 16/16 | 16 | 15 | 15 | 14 | 15 |
+
+« Articles cohérents » : les articles plus les taxes donnent le total, ce qu'il faut pour
+qu'ERPNext crée la facture sans le trésorier. Un seul passage par lecteur, sur peu de cas :
+les écarts de quelques points ne sont pas significatifs, celui des articles cohérents l'est.
+Mistral Large n'a pas fini 3 courriels (réponse coupée même à 16 000 jetons, dont les deux de
+Maïgan) et prend de 30 à 120 s par courriel.
+
+La réflexion de Mistral Large ne se coupe pas (vérifié le 2026-12-09) : `mistral-large-latest`
+est `mistral-large-4`, un modèle à réflexion, et l'API refuse `reasoning_effort: "none"`
+(valeurs acceptées : `low`, `medium`, `high`). Aucune version de Large sans réflexion n'est
+encore offerte. Les Extra Params du Flow Model (JSON) sont passés tels quels à l'appel Mistral :
+`{"reasoning_effort": "low", "max_tokens": 32000}` y raccourcit la réflexion et relève la limite.
+Avec ce réglage, Large finit les 13 cas (de 13 à 136 s par courriel), mais lit mal les
+montants : 10 totaux justes sur 14 reçus trouvés, moins que Medium et que Medium avec OCR.

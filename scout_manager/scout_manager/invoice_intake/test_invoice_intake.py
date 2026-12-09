@@ -42,6 +42,21 @@ def _blank_pdf():
 PDF_BYTES = _blank_pdf()
 
 
+def _noise_jpeg():
+	"""A real JPEG photo over MIN_IMAGE_BYTES, so it is not taken for a signature logo."""
+	import os
+	from io import BytesIO
+
+	from PIL import Image
+
+	buffer = BytesIO()
+	Image.frombytes("RGB", (160, 160), os.urandom(160 * 160 * 3)).save(buffer, "JPEG", quality=95)
+	return buffer.getvalue()
+
+
+JPEG_BYTES = _noise_jpeg()
+
+
 def make_flow_model(model_id, api_key="test-key"):
 	"""A Flow Model with its own key, no Flow Provider: model_config reads the key from it."""
 	title = f"Test {model_id}"
@@ -260,7 +275,8 @@ class TestInvoiceIntake(IntegrationTestCase):
 		self.receive(intake, text, attach=attach)
 		return intake.name
 
-	def receive(self, intake, text, attach=False, sender=None):
+	def receive(self, intake, text, attach=False, sender=None, photos=()):
+		"""An email from the leader; photos are file names attached as JPEG photos."""
 		communication = frappe.get_doc(
 			{
 				"doctype": "Communication",
@@ -285,6 +301,17 @@ class TestInvoiceIntake(IntegrationTestCase):
 					"content": PDF_BYTES,
 				}
 			).insert(ignore_permissions=True)
+		for file_name in photos:
+			frappe.get_doc(
+				{
+					"doctype": "File",
+					"file_name": file_name,
+					"attached_to_doctype": "Communication",
+					"attached_to_name": communication.name,
+					"is_private": 1,
+					"content": JPEG_BYTES,
+				}
+			).insert(ignore_permissions=True)
 		# Make the next communication strictly newer for "latest received" lookups.
 		frappe.db.set_value(
 			"Communication",
@@ -295,9 +322,8 @@ class TestInvoiceIntake(IntegrationTestCase):
 		)
 		return communication
 
-	def extraction(self, **overrides):
-		result = {
-			"is_invoice": True,
+	def receipt(self, **overrides):
+		receipt = {
 			"supplier_name": STORE,
 			"supplier_tax_id": "123456789RT0001",
 			"bill_no": f"T-{frappe.generate_hash(length=8)}",
@@ -306,14 +332,26 @@ class TestInvoiceIntake(IntegrationTestCase):
 			"grand_total": 114.98,
 			"gst_amount": 5.0,
 			"qst_amount": 9.98,
-			"description": "Épicerie pour le camp",
 			"items": [{"description": "Épicerie pour le camp", "amount": 114.98, "taxable": False}],
+			"attachment": 1,
+		}
+		receipt.update(overrides)
+		return receipt
+
+	def extraction(self, receipts=None, description="Épicerie pour le camp", **overrides):
+		"""One receipt by default; receipt fields in overrides go to that receipt."""
+		receipt_keys = set(extractor.RECEIPT_SCHEMA["properties"])
+		result = {
+			"is_invoice": True,
+			"receipts": receipts
+			or [self.receipt(**{key: value for key, value in overrides.items() if key in receipt_keys})],
+			"description": description,
 			"project": self.project,
 			"project_to_create": None,
 			"cost_center": self.cost_center,
 			"notes": "",
 		}
-		result.update(overrides)
+		result.update({key: value for key, value in overrides.items() if key not in receipt_keys})
 		return result
 
 	def process(self, intake, fake):
@@ -473,7 +511,7 @@ class TestInvoiceIntake(IntegrationTestCase):
 		first = self.extraction()
 		self.process(self.make_intake(), FakeExtractor(first))
 
-		intake = self.process(self.make_intake(), FakeExtractor(self.extraction(bill_no=first["bill_no"])))
+		intake = self.process(self.make_intake(), FakeExtractor(self.extraction(bill_no=first["receipts"][0]["bill_no"])))
 		self.assertEqual(intake.status, "Needs Review")
 		self.assertIn("Already recorded", intake.review_reason)
 
@@ -691,6 +729,160 @@ class TestInvoiceIntake(IntegrationTestCase):
 			{(row.cost_center, row.project) for row in pi.taxes}, {(self.cost_center, self.project)}
 		)
 
+	def test_several_receipts_make_one_purchase_invoice(self):
+		self.use_tax_template()
+		receipts = [
+			self.receipt(
+				supplier_name="Canadian Tire",
+				bill_no="72",
+				bill_date="2026-11-06",
+				grand_total=16.64,
+				gst_amount=0.72,
+				qst_amount=1.44,
+				items=[
+					{"description": "Brochettes", "amount": 4.49, "taxable": True},
+					{"description": "Copeaux pommier", "amount": 9.99, "taxable": True},
+				],
+			),
+			self.receipt(
+				supplier_name="Maxi",
+				bill_no="158982",
+				bill_date="2026-11-06",
+				grand_total=15.76,
+				gst_amount=None,
+				qst_amount=None,
+				items=[
+					{"description": "Saucisses", "amount": 6.58, "taxable": False},
+					{"description": "Pains à saucisse", "amount": 9.18, "taxable": False},
+				],
+			),
+			self.receipt(
+				supplier_name="Marché Tradition",
+				bill_no=None,
+				bill_date="2026-11-20",
+				grand_total=7.60,
+				gst_amount=None,
+				qst_amount=None,
+				items=[{"description": "Épicerie", "amount": 7.60, "taxable": False}],
+			),
+		]
+		fake = FakeExtractor(self.extraction(receipts=receipts, description="Épicerie pour réunion"))
+		intake = self.process(self.make_intake(), fake)
+
+		self.assertEqual(intake.status, "Created", intake.review_reason or intake.error)
+		self.assertEqual(intake.grand_total, 40.0)
+		self.assertEqual(intake.gst_amount, 0.72)
+		self.assertEqual(intake.qst_amount, 1.44)
+		self.assertEqual(str(intake.bill_date), "2026-11-20")
+		self.assertEqual(intake.bill_no, "72 / 158982")
+		self.assertEqual(intake.supplier_name_raw, "Canadian Tire, Maxi, Marché Tradition")
+		pi = frappe.get_doc("Purchase Invoice", intake.purchase_invoice)
+		self.assertEqual(
+			[row.description for row in pi.items],
+			[
+				"Canadian Tire — Brochettes",
+				"Canadian Tire — Copeaux pommier",
+				"Maxi — Saucisses",
+				"Maxi — Pains à saucisse",
+				"Marché Tradition — Épicerie",
+			],
+		)
+
+	def test_photo_with_several_receipts_is_asked_again(self):
+		intake = frappe.get_doc(
+			{"doctype": DOCTYPE_INVOICE_INTAKE, "sender": SENDER_EMAIL, "subject": "Remboursement"}
+		).insert(ignore_permissions=True)
+		self.receive(intake, "Voici mes reçus", photos=["deux-recus.jpg", "tradition.jpg"])
+		side_by_side = self.extraction(
+			receipts=[
+				self.receipt(supplier_name="Canadian Tire", attachment=1),
+				self.receipt(supplier_name="Maxi", attachment=1),
+				self.receipt(supplier_name="Marché Tradition", attachment=2),
+			]
+		)
+		retaken = self.extraction(
+			receipts=[
+				self.receipt(supplier_name="Canadian Tire", attachment=1),
+				self.receipt(supplier_name="Maxi", attachment=2),
+				self.receipt(supplier_name="Marché Tradition", attachment=3),
+			]
+		)
+		fake = FakeExtractor(side_by_side, retaken)
+		intake = self.process(intake.name, fake)
+
+		self.assertEqual(intake.status, "Awaiting Info")
+		self.assertEqual(intake.follow_up_count, 1)
+		self.assertTrue(intake.retake_after)
+		self.assertEqual(len(self.sent), 1)
+		self.assertIn("« deux-recus.jpg » montre plusieurs reçus", self.sent[0])
+		self.assertNotIn("tradition.jpg", self.sent[0])
+		self.assertIn("un reçu par photo", self.sent[0])
+		self.assertIn("remplaceront", self.sent[0])
+
+		self.receive(intake, "Les voici", photos=["ct.jpg", "maxi.jpg", "tradition-2.jpg"])
+		intake = self.process(intake.name, fake)
+
+		self.assertEqual(intake.status, "Created", intake.review_reason or intake.error)
+		self.assertEqual(
+			[file.file_name for file in fake.calls[1].files], ["ct.jpg", "maxi.jpg", "tradition-2.jpg"]
+		)
+		attached = frappe.get_all(
+			"File",
+			filters={"attached_to_doctype": "Purchase Invoice", "attached_to_name": intake.purchase_invoice},
+			pluck="file_name",
+		)
+		self.assertEqual(sorted(attached), ["ct.jpg", "maxi.jpg", "tradition-2.jpg"])
+
+	def test_pdf_with_several_invoices_is_kept(self):
+		receipts = [self.receipt(attachment=1), self.receipt(supplier_name="Maxi", attachment=1)]
+		intake = self.process(self.make_intake(), FakeExtractor(self.extraction(receipts=receipts)))
+
+		self.assertEqual(intake.status, "Created", intake.review_reason or intake.error)
+
+	def test_receipt_without_date_asks_for_it(self):
+		intake = frappe.get_doc(
+			{"doctype": DOCTYPE_INVOICE_INTAKE, "sender": SENDER_EMAIL, "subject": "Remboursement"}
+		).insert(ignore_permissions=True)
+		self.receive(intake, "Voici mon reçu", photos=["tradition.jpg"])
+		fake = FakeExtractor(
+			self.extraction(receipts=[self.receipt(supplier_name="Marché Tradition", bill_date=None)]),
+			self.extraction(receipts=[self.receipt(supplier_name="Marché Tradition", bill_date="2026-11-06")]),
+		)
+		intake = self.process(intake.name, fake)
+
+		self.assertEqual(intake.status, "Awaiting Info")
+		self.assertIn("date du reçu de Marché Tradition ne se voit pas", self.sent[0])
+		self.assertIn("écris-la dans ta réponse", self.sent[0])
+
+		# An answer without photos is read with the photos already sent.
+		self.receive(intake, "C'était le 6 novembre")
+		intake = self.process(intake.name, fake)
+
+		self.assertEqual(intake.status, "Created", intake.review_reason or intake.error)
+		self.assertEqual([file.file_name for file in fake.calls[1].files], ["tradition.jpg"])
+		self.assertEqual(str(intake.bill_date), "2026-11-06")
+
+	def test_retake_without_follow_ups_left_goes_to_treasurer(self):
+		frappe.db.set_single_value(DOCTYPE_INVOICE_INTAKE_SETTINGS, "max_follow_ups", 0)
+		frappe.clear_document_cache(DOCTYPE_INVOICE_INTAKE_SETTINGS, DOCTYPE_INVOICE_INTAKE_SETTINGS)
+		intake = frappe.get_doc(
+			{"doctype": DOCTYPE_INVOICE_INTAKE, "sender": SENDER_EMAIL, "subject": "Remboursement"}
+		).insert(ignore_permissions=True)
+		self.receive(intake, "Voici", photos=["deux-recus.jpg"])
+		receipts = [self.receipt(attachment=1), self.receipt(supplier_name="Maxi", attachment=1)]
+		intake = self.process(intake.name, FakeExtractor(self.extraction(receipts=receipts)))
+
+		self.assertEqual(intake.status, "Needs Review")
+		self.assertIn("Several receipts on deux-recus.jpg", intake.review_reason)
+		self.assertEqual(self.sent, [])
+
+	def test_receipt_without_total_goes_to_treasurer(self):
+		receipts = [self.receipt(), self.receipt(supplier_name="Maxi", grand_total=None)]
+		intake = self.process(self.make_intake(), FakeExtractor(self.extraction(receipts=receipts)))
+
+		self.assertEqual(intake.status, "Needs Review")
+		self.assertIn("Total not read", intake.review_reason)
+
 	def test_total_far_from_receipt_goes_to_treasurer(self):
 		self.use_tax_template()
 		items = [{"description": "Sacs Ziploc", "amount": 4.0, "taxable": True}]
@@ -772,16 +964,21 @@ class TestInvoiceIntake(IntegrationTestCase):
 
 FULL_EXTRACTION = {
 	"is_invoice": True,
-	"supplier_name": "Épicerie",
-	"supplier_tax_id": None,
-	"bill_no": "42",
-	"bill_date": "2026-11-20",
-	"currency": "CAD",
-	"grand_total": 12.5,
-	"gst_amount": None,
-	"qst_amount": None,
+	"receipts": [
+		{
+			"supplier_name": "Épicerie",
+			"supplier_tax_id": None,
+			"bill_no": "42",
+			"bill_date": "2026-11-20",
+			"currency": "CAD",
+			"grand_total": 12.5,
+			"gst_amount": None,
+			"qst_amount": None,
+			"items": [{"description": "Épicerie", "amount": 12.5, "taxable": False}],
+			"attachment": 1,
+		}
+	],
 	"description": "Épicerie",
-	"items": [{"description": "Épicerie", "amount": 12.5, "taxable": False}],
 	"project": None,
 	"project_to_create": None,
 	"cost_center": None,
@@ -822,9 +1019,9 @@ class TestExtractorRequest(IntegrationTestCase):
 		self.assertIn('<email from="leader"', blocks[2]["text"])
 
 	def test_schema_requires_every_property(self):
-		schema = extractor.EXTRACTION_SCHEMA
-		self.assertEqual(sorted(schema["required"]), sorted(schema["properties"]))
-		self.assertFalse(schema["additionalProperties"])
+		for schema in (extractor.EXTRACTION_SCHEMA, extractor.RECEIPT_SCHEMA):
+			self.assertEqual(sorted(schema["required"]), sorted(schema["properties"]))
+			self.assertFalse(schema["additionalProperties"])
 
 	def _fake_client(self, stop_reason, text):
 		response = SimpleNamespace(stop_reason=stop_reason, content=[SimpleNamespace(type="text", text=text)])
@@ -930,6 +1127,23 @@ class TestMistralExtractor(IntegrationTestCase):
 		self.assertEqual(content[0]["document_url"], "data:application/pdf;base64,JVBERg==")
 		self.assertTrue(content[1]["image_url"].startswith("data:image/png;base64,"))
 
+	def test_ocr_text_is_sent_as_text(self):
+		from scout_manager.scout_manager.invoice_intake import evaluate
+
+		ocr_client = SimpleNamespace(
+			ocr=SimpleNamespace(
+				process=lambda model, document: SimpleNamespace(
+					pages=[SimpleNamespace(markdown=f"{model} {document['type']}")]
+				)
+			)
+		)
+		files = evaluate.ocr_files([extractor.InvoiceFile("b.jpg", "image/jpeg", b"\xff\xd8")], "k", ocr_client)
+		self.assertEqual((files[0].file_name, files[0].media_type), ("b.jpg.md", "text/markdown"))
+
+		content = extractor.build_mistral_messages(files, [], extractor.Choices())[1]["content"]
+		self.assertEqual([block["type"] for block in content], ["text", "text"])
+		self.assertIn('<attachment name="b.jpg.md">\nmistral-ocr-latest image_url\n', content[0]["text"])
+
 	def test_request_uses_strict_schema_and_model(self):
 		client = self._fake_client("stop", json.dumps(FULL_EXTRACTION))
 		self.assertEqual(self.extract(client), FULL_EXTRACTION)
@@ -940,6 +1154,25 @@ class TestMistralExtractor(IntegrationTestCase):
 		self.assertTrue(json_schema["strict"])
 		self.assertNotIn("format", json.dumps(json_schema["schema"]))
 		self.assertEqual(json_schema["schema"]["required"], extractor.EXTRACTION_SCHEMA["required"])
+		self.assertNotIn("reasoning_effort", request)
+
+	def test_flow_model_extra_params_are_sent(self):
+		client = self._fake_client("stop", json.dumps(FULL_EXTRACTION))
+		model = extractor.ModelChoice(
+			extractor.PROVIDER_MISTRAL,
+			"mistral-large-latest",
+			params={"reasoning_effort": "none", "max_tokens": 8000},
+		)
+		extractor.extract_invoice([], [], extractor.Choices(), model=model, client=client)
+
+		self.assertEqual(self.requests[0]["reasoning_effort"], "none")
+		self.assertEqual(self.requests[0]["max_tokens"], 8000)
+
+	def test_resolve_model_reads_extra_params(self):
+		flow_model = make_flow_model("mistral/mistral-large-latest", "k-mistral")
+		frappe.db.set_value("Flow Model", flow_model, "extra_params", '{"reasoning_effort": "none"}')
+		frappe.clear_document_cache("Flow Model", flow_model)
+		self.assertEqual(extractor.resolve_model(flow_model).params, {"reasoning_effort": "none"})
 
 	def test_text_chunks_are_joined(self):
 		text = json.dumps(FULL_EXTRACTION)
@@ -959,12 +1192,17 @@ class TestMistralExtractor(IntegrationTestCase):
 			self.extract(self._fake_client("stop", json.dumps({"is_invoice": True})))
 
 	def test_wrong_types_raise(self):
+		receipt = FULL_EXTRACTION["receipts"][0]
+
+		def with_receipt(**changes):
+			return {**FULL_EXTRACTION, "receipts": [{**receipt, **changes}]}
+
 		with self.assertRaises(extractor.ExtractionError):
-			extractor.validate_extraction(
-				{**FULL_EXTRACTION, "items": [{"description": "x", "amount": "4,00"}]}
-			)
+			extractor.validate_extraction(with_receipt(items=[{"description": "x", "amount": "4,00"}]))
 		with self.assertRaises(extractor.ExtractionError):
-			extractor.validate_extraction({**FULL_EXTRACTION, "grand_total": "12,50"})
+			extractor.validate_extraction(with_receipt(grand_total="12,50"))
+		with self.assertRaises(extractor.ExtractionError):
+			extractor.validate_extraction({**FULL_EXTRACTION, "receipts": [{"grand_total": 1}]})
 		with self.assertRaises(extractor.ExtractionError):
 			extractor.validate_extraction({**FULL_EXTRACTION, "is_invoice": "yes"})
 
@@ -974,3 +1212,56 @@ class TestMistralExtractor(IntegrationTestCase):
 		settings.model = make_flow_model("openai/gpt-5")
 		with self.assertRaises(frappe.ValidationError):
 			settings.save()
+
+
+class TestBlindScoring(IntegrationTestCase):
+	def test_receipts_pair_by_total_and_count_what_matches(self):
+		from scout_manager.scout_manager.invoice_intake import evaluate
+
+		truth = [
+			{"store": "A", "date": "2026-11-06", "total": 16.64, "gst": 0.72, "qst": 1.44},
+			{"store": "B", "date": "2026-11-06", "total": 15.76, "gst": 0.0, "qst": 0.0},
+			{"store": "C", "date": None, "total": 93.67, "gst": 0.38, "qst": 0.0},
+		]
+
+		def read(total, gst, qst, date, items):
+			return {
+				"supplier_name": "x",
+				"supplier_tax_id": None,
+				"bill_no": None,
+				"bill_date": date,
+				"currency": "CAD",
+				"grand_total": total,
+				"gst_amount": gst,
+				"qst_amount": qst,
+				"items": [{"description": "x", "amount": amount, "taxable": True} for amount in items],
+			}
+
+		receipts = [
+			read(15.76, 0.72, 1.48, "2026-11-06", [9.99, 4.49]),  # B: total right, taxes invented
+			read(16.64, 0.72, 1.44, "2026-11-06", [14.48]),  # A: all right
+		]
+		counts = evaluate.score_case(truth, receipts, "2026-12-08")
+
+		self.assertEqual(counts["count_ok"], 0)
+		self.assertEqual(counts["found"], 2)
+		self.assertEqual(counts["total_ok"], 2)
+		self.assertEqual(counts["gst_ok"], 1)
+		self.assertEqual(counts["qst_ok"], 1)
+		self.assertEqual((counts["date_ok"], counts["dates"]), (2, 2))
+		self.assertEqual(counts["coherent"], 1)
+		self.assertEqual(counts["invoice_total_ok"], 0)
+
+		everything = receipts + [read(93.67, 0.38, None, None, [93.29])]
+		counts = evaluate.score_case(truth, everything)
+		self.assertEqual((counts["count_ok"], counts["invoice_total_ok"], counts["extra"]), (1, 1, 0))
+
+	def test_truth_refuses_decimal_commas(self):
+		import tempfile
+
+		from scout_manager.scout_manager.invoice_intake import evaluate
+
+		with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False, encoding="utf-8") as stored:
+			stored.write("case,store,date,total,gst,qst\nc1,Épicerie,2026-11-06,16.64,0.72,1.44\nc2,X,,\"4,50\",,\n")
+		with self.assertRaisesRegex(ValueError, "line 3: total"):
+			evaluate.read_truth(stored.name)
