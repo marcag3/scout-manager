@@ -238,6 +238,25 @@ class ModelChoice:
 	params: dict = field(default_factory=dict)
 
 
+# The Extra Params each provider takes. Others are refused by resolve_model: a key that clashes
+# with the request's own arguments, or one the API does not know, would fail every intake.
+PROVIDER_PARAMS = {
+	PROVIDER_CLAUDE: ("effort",),
+	PROVIDER_MISTRAL: (
+		"max_tokens",
+		"temperature",
+		"top_p",
+		"random_seed",
+		"presence_penalty",
+		"frequency_penalty",
+		"reasoning_effort",
+		"prompt_mode",
+	),
+}
+# A list of receipts, each with its items, is long: as much room as Claude gets.
+MISTRAL_MAX_TOKENS = 16000
+
+
 def model_provider(flow_model):
 	"""The provider of a Flow Model: its own field, else guessed from the model id as Flow does."""
 	doc = frappe.get_cached_doc("Flow Model", flow_model)
@@ -268,9 +287,14 @@ def resolve_model(flow_model):
 	if not config.get("api_key"):
 		raise ExtractionError(f"Flow Model {flow_model} has no API key: set one on it or its Flow Provider")
 	model = config["model"].removeprefix(f"{provider}/")
-	return ModelChoice(
-		provider=provider, model=model, api_key=config["api_key"], params=config.get("model_params") or {}
-	)
+	params = config.get("model_params") or {}
+	unknown = sorted(set(params) - set(PROVIDER_PARAMS[provider]))
+	if unknown:
+		raise ExtractionError(
+			f"Flow Model {flow_model}: Extra Params {', '.join(unknown)} are not used for {provider}; "
+			f"allowed: {', '.join(PROVIDER_PARAMS[provider])}"
+		)
+	return ModelChoice(provider=provider, model=model, api_key=config["api_key"], params=params)
 
 
 def extract_invoice(
@@ -458,7 +482,11 @@ def _extract_with_mistral(files, thread, choices, model, client, received_on=Non
 			"type": "json_schema",
 			"json_schema": {"name": "invoice_extraction", "schema": MISTRAL_SCHEMA, "strict": True},
 		},
-		**{"max_tokens": 4000, "temperature": 0, **model.params},
+		**{
+			"max_tokens": MISTRAL_MAX_TOKENS,
+			"temperature": 0,
+			**{key: value for key, value in model.params.items() if key in PROVIDER_PARAMS[PROVIDER_MISTRAL]},
+		},
 	)
 
 	if not response.choices:

@@ -132,24 +132,26 @@ PHOTO_RULES = (
 )
 
 
+# Why a photo is asked again (processor.photos_to_retake).
+RETAKE_SEVERAL = "several"
+RETAKE_NO_DATE = "no_date"
+
+
 def ask_for_retake(intake, settings, retakes):
-	"""Photos the mailbox cannot read well: the leader sends them again, following the rules."""
-	several = any("plusieurs reçus" in retake.message for retake in retakes)
+	"""Photos the mailbox cannot read well: the leader sends all the photos of the expense again,
+	following the rules, since new photos replace every earlier one."""
+	no_date_only = all(retake.kind == RETAKE_NO_DATE for retake in retakes)
 	sections = [
 		_greeting(intake),
 		"J'ai bien reçu ton courriel, mais je ne peux pas lire certaines photos correctement :<br>"
 		+ "<br>".join(f"- {escape_html(retake.message)}" for retake in retakes),
 		PHOTO_RULES,
+		"Réponds à ce courriel en joignant de nouveau <b>toutes</b> les photos de cette dépense, "
+		"pas seulement celles à refaire : elles remplaceront les précédentes.",
 	]
-	if several:
+	if no_date_only:
 		sections.append(
-			"Réponds à ce courriel en joignant de nouveau <b>toutes</b> les photos de cette dépense : "
-			"elles remplaceront les précédentes."
-		)
-	else:
-		sections.append(
-			"Réponds à ce courriel avec une photo où la date se voit. Si la date n'est pas imprimée "
-			"sur le reçu, écris-la dans ta réponse. De nouvelles photos remplaceront les précédentes."
+			"Si la date n'est pas imprimée sur le reçu, écris-la simplement dans ta réponse, sans photo."
 		)
 	sections.append("Merci!<br>La trésorerie")
 	_send(intake, settings, "<br><br>".join(sections))

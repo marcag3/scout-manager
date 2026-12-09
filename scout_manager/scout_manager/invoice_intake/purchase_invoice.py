@@ -8,6 +8,10 @@ from frappe import _
 from frappe.utils import cstr, flt, fmt_money
 
 from scout_manager.scout_manager.config.names import DOCTYPE_INVOICE_INTAKE
+from scout_manager.scout_manager.invoice_intake.extractor import MEDIA_TYPES
+
+# Inline images below this size are almost always email signatures and logos.
+MIN_IMAGE_BYTES = 20 * 1024
 
 
 def find_duplicate(supplier, bill_no, exclude=None, company=None):
@@ -70,7 +74,7 @@ def create_purchase_invoice(intake, settings, ignore_permissions=False):
 	pi.flags.ignore_permissions = ignore_permissions
 	pi.insert()
 
-	for file in intake_files(intake.name):
+	for file in intake_files(intake.name, settings):
 		frappe.get_doc(
 			{
 				"doctype": "File",
@@ -172,12 +176,26 @@ def is_from_intake_sender(communication_sender, intake_sender):
 	return bool(address) and address == cstr(intake_sender).strip().lower()
 
 
-def intake_files(intake_name):
-	"""Files received with the intake: on the sender's emails, or attached to the intake by hand.
+def media_type(row, settings):
+	"""The media type of a received file the model can read, None for one it skips."""
+	name = cstr(row.file_name)
+	media_type = MEDIA_TYPES.get(name.rsplit(".", 1)[-1].lower() if "." in name else "")
+	max_bytes = (settings.max_file_size_mb or 10) * 1024 * 1024
+	if not media_type or not row.file_size or row.file_size > max_bytes:
+		return None
+	if media_type != "application/pdf" and row.file_size < MIN_IMAGE_BYTES:
+		return None
+	return media_type
 
-	Frappe files any email whose subject carries "(#<intake>)" on the intake: attachments from
-	another address are left out. Once the leader was asked to send the photos again, the
-	photos received after that replace the earlier ones; an answer without photos keeps them.
+
+def received_files(intake_name, settings):
+	"""The invoice files received with the intake, as (earlier, retaken), oldest first.
+
+	Files come from the sender's emails or are attached to the intake by hand. Frappe files any
+	email whose subject carries "(#<intake>)" on the intake: attachments from another address
+	are left out, and so are files the model cannot read (signature logos, other types).
+	Once the leader was asked to send the photos again, `retaken` holds those received after
+	that; `earlier` the rest. Without a retake, `retaken` is empty.
 	"""
 	intake_sender, retake_after = frappe.db.get_value(
 		DOCTYPE_INVOICE_INTAKE, intake_name, ["sender", "retake_after"]
@@ -208,8 +226,22 @@ def intake_files(intake_name):
 			filters={"attached_to_doctype": "Communication", "attached_to_name": ["in", list(sent_on)]},
 			fields=[*fields, "attached_to_name"],
 		)
+	files = sorted((file for file in files if media_type(file, settings)), key=lambda file: file.creation)
 	asked_after = retake_after and frappe.db.get_value("Communication", retake_after, "creation")
-	if asked_after:
-		retaken = [file for file in files if (sent_on.get(file.get("attached_to_name")) or file.creation) > asked_after]
-		files = retaken or files
-	return sorted(files, key=lambda file: file.creation)
+	if not asked_after:
+		return files, []
+
+	def received_on(file):
+		return sent_on.get(file.get("attached_to_name")) or file.creation
+
+	return (
+		[file for file in files if received_on(file) <= asked_after],
+		[file for file in files if received_on(file) > asked_after],
+	)
+
+
+def intake_files(intake_name, settings):
+	"""The invoice files to read: the photos sent again after a retake request replace the earlier
+	ones; an answer without photos keeps them."""
+	earlier, retaken = received_files(intake_name, settings)
+	return retaken or earlier

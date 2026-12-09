@@ -19,7 +19,6 @@ from scout_manager.scout_manager.config.names import (
 )
 from scout_manager.scout_manager.invoice_intake import messages
 from scout_manager.scout_manager.invoice_intake.extractor import (
-	MEDIA_TYPES,
 	Choices,
 	InvoiceFile,
 	ThreadMessage,
@@ -31,6 +30,7 @@ from scout_manager.scout_manager.invoice_intake.purchase_invoice import (
 	find_duplicate,
 	intake_files,
 	is_from_intake_sender,
+	media_type,
 	required_missing,
 	set_tax_dimensions,
 	total_gap,
@@ -39,9 +39,8 @@ from scout_manager.scout_manager.utils.cost_centers import get_unit_cost_centers
 
 # Statuses the background job may still move forward. Needs Review belongs to the treasurer.
 OPEN_STATUSES = ("Received", "Awaiting Info", "Error")
+# Files sent to the model per run. An email with more goes to the treasurer.
 MAX_FILES = 5
-# Inline images below this size are almost always email signatures and logos.
-MIN_IMAGE_BYTES = 20 * 1024
 STALE_AFTER_DAYS = 7
 # How old a receipt usually is when a leader sends it in, for reading ambiguous dates.
 PLAUSIBLE_RECEIPT_AGE_DAYS = 60
@@ -130,7 +129,7 @@ def process_intake(intake, force=False, extractor=None, attempt=0, job_key=None)
 
 	frappe.db.savepoint("scout_invoice_intake")
 	try:
-		_process(doc, settings, extractor or extract_invoice)
+		_process(doc, settings, extractor or extract_invoice, force=force)
 	except Exception as exc:
 		frappe.db.rollback(save_point="scout_invoice_intake")
 		frappe.log_error(title=f"Scout Invoice Intake {intake}")
@@ -146,7 +145,7 @@ def process_intake(intake, force=False, extractor=None, attempt=0, job_key=None)
 	doc.save(ignore_permissions=True)
 
 
-def _process(doc, settings, extractor):
+def _process(doc, settings, extractor, force=False):
 	doc.error = None
 	doc.review_reason = None
 	doc.missing_fields = None
@@ -172,7 +171,8 @@ def _process(doc, settings, extractor):
 	doc.supplier = doc.supplier or doc.submitted_by
 	doc.company = doc.company or settings.default_company or frappe.defaults.get_global_default("company")
 
-	files = load_invoice_files(doc.name, settings)
+	rows = intake_files(doc.name, settings)
+	files = read_files(rows, settings)
 	if not files:
 		if _follow_ups_left(doc, settings):
 			messages.ask_for_attachment(doc, settings)
@@ -196,12 +196,26 @@ def _process(doc, settings, extractor):
 		_needs_review(doc, "The attachment does not look like an invoice")
 		return
 
+	if len(rows) > MAX_FILES:
+		_needs_review(doc, f"{len(rows)} files: only the first {MAX_FILES} were read")
+		return
+
+	if doc.retake_after and doc.photos_before_retake and len(rows) < doc.photos_before_retake:
+		# The leader was asked for all the photos again: fewer would leave receipts out.
+		_needs_review(
+			doc, f"{len(rows)} files sent again after the retake request, {doc.photos_before_retake} before"
+		)
+		return
+
 	retakes = photos_to_retake(result.get("receipts") or [], files)
 	if retakes:
-		if _follow_ups_left(doc, settings):
+		# Only the leader can take a photo again: not for a PDF, nor once the treasurer reprocesses.
+		if not force and all(retake.on_photo for retake in retakes) and _follow_ups_left(doc, settings):
 			messages.ask_for_retake(doc, settings, retakes)
 			doc.follow_up_count += 1
-			doc.retake_after = _latest_received_communication(doc.name)
+			# The email just read: photos received after it replace those read here.
+			doc.retake_after = doc.last_processed_communication
+			doc.photos_before_retake = len(rows)
 			doc.status = "Awaiting Info"
 		else:
 			_needs_review(doc, "; ".join(retake.reason for retake in retakes))
@@ -339,19 +353,29 @@ def apply_extraction(doc, result, choices, received_on=None):
 def photos_to_retake(receipts, files):
 	"""What the leader must photograph again: one receipt per photo, with its date visible.
 
-	A PDF may hold several invoices; a photo of several receipts side by side is misread.
+	Each retake has a `kind` (messages.RETAKE_SEVERAL or RETAKE_NO_DATE) and says whether the receipt is
+	`on_photo`. A PDF may hold several invoices; a photo of several receipts side by side is
+	misread. A receipt without a date on a PDF cannot be photographed again: the treasurer looks.
 	"""
+
+	def photo(receipt):
+		index = receipt.get("attachment")
+		if isinstance(index, int) and 1 <= index <= len(files) and files[index - 1].media_type.startswith("image/"):
+			return index
+		return None
+
 	retakes = []
 	on_photo = {}
 	for receipt in receipts:
-		index = receipt.get("attachment")
-		if isinstance(index, int) and 1 <= index <= len(files) and files[index - 1].media_type.startswith("image/"):
-			on_photo.setdefault(index, []).append(receipt)
+		if photo(receipt):
+			on_photo.setdefault(photo(receipt), []).append(receipt)
 	for index, found in sorted(on_photo.items()):
 		if len(found) > 1:
 			name = files[index - 1].file_name
 			retakes.append(
 				frappe._dict(
+					kind=messages.RETAKE_SEVERAL,
+					on_photo=True,
 					reason=f"Several receipts on {name}",
 					message=f"La photo « {name} » montre plusieurs reçus.",
 				)
@@ -361,6 +385,10 @@ def photos_to_retake(receipts, files):
 			store = cstr(receipt.get("supplier_name")).strip()
 			retakes.append(
 				frappe._dict(
+					kind=messages.RETAKE_NO_DATE,
+					# The model may not say which file a receipt is on: with only photos, it is one.
+					on_photo=bool(photo(receipt))
+					or (bool(files) and all(file.media_type.startswith("image/") for file in files)),
 					reason=f"No date on the receipt of {store or 'a store'}",
 					message=f"La date du reçu{f' de {store}' if store else ''} ne se voit pas.",
 				)
@@ -541,21 +569,17 @@ def _latest_received_communication(intake):
 
 
 def load_invoice_files(intake, settings):
-	max_bytes = (settings.max_file_size_mb or 10) * 1024 * 1024
+	return read_files(intake_files(intake, settings), settings)
+
+
+def read_files(rows, settings):
+	"""The contents of the first MAX_FILES of `rows` (from intake_files), for the model."""
 	files = []
-	for row in intake_files(intake):
-		extension = cstr(row.file_name).rsplit(".", 1)[-1].lower() if "." in cstr(row.file_name) else ""
-		media_type = MEDIA_TYPES.get(extension)
-		if not media_type or not row.file_size or row.file_size > max_bytes:
-			continue
-		if media_type != "application/pdf" and row.file_size < MIN_IMAGE_BYTES:
-			continue
+	for row in rows[:MAX_FILES]:
 		# File.get_content() decodes ASCII-only files (some PDFs) to str: read the bytes as stored.
 		with open(frappe.get_doc("File", row.name).get_full_path(), "rb") as stored:
 			content = stored.read()
-		files.append(InvoiceFile(file_name=row.file_name, media_type=media_type, content=content))
-		if len(files) >= MAX_FILES:
-			break
+		files.append(InvoiceFile(file_name=row.file_name, media_type=media_type(row, settings), content=content))
 	return files
 
 

@@ -139,9 +139,15 @@ sans réponse utilisable, la facture passe au trésorier.
   date d'un reçu ne se voit pas, le chef reçoit une demande de reprise avec les consignes
   (un reçu par photo, à l'endroit, en entier, date et total lisibles) au lieu que la fiche
   passe au trésorier. Le modèle dit sur quelle pièce jointe est chaque reçu (`attachment`).
-  Les photos reçues après la demande (`retake_after`) remplacent les précédentes ; une
+  La demande vise toujours **toutes** les photos de la dépense : celles reçues après le
+  courriel lu (`retake_after`) remplacent les précédentes, et en renvoyer moins qu'avant
+  (`photos_before_retake`) fait passer la fiche au trésorier, pour qu'aucun reçu ne soit
+  oublié. Seuls les fichiers lisibles comptent : un logo de signature ne remplace rien. Une
   réponse sans photo (la date écrite dans le courriel) garde les photos déjà reçues. Un PDF
-  peut contenir plusieurs factures. Sans relance restante, la fiche passe au trésorier.
+  peut contenir plusieurs factures ; un reçu sans date sur un PDF passe au trésorier. Sans
+  relance restante, ou quand le trésorier relance le traitement, la fiche passe au trésorier
+  sans écrire au chef. Au-delà de 5 fichiers lisibles, seuls les 5 premiers sont lus et la
+  fiche passe au trésorier.
 - La description de la ligne est « magasin — articles », ou le magasin seul si les articles
   ne se lisent pas ; elle est reprise dans les remarques.
 - **Taxes calculées par ERPNext** (quand les réglages ont un *Purchase Taxes and Charges
@@ -284,7 +290,9 @@ Totaux, taxes et dates restent justes, mais sur le long reçu du Marché Traditi
 La réflexion de Mistral Large ne se coupe pas (vérifié le 2026-12-09) : `mistral-large-latest`
 est `mistral-large-4`, un modèle à réflexion, et l'API refuse `reasoning_effort: "none"`
 (valeurs acceptées : `low`, `medium`, `high`). Aucune version de Large sans réflexion n'est
-encore offerte. Les Extra Params du Flow Model (JSON) sont passés tels quels à l'appel Mistral :
+encore offerte. Les Extra Params du Flow Model (JSON) sont passés à l'appel Mistral (`max_tokens`,
+`temperature`, `reasoning_effort`, … ; une autre clé est refusée, et Claude ne prend que
+`effort`). Sans eux, Mistral a 16 000 jetons de réponse, comme Claude.
 `{"reasoning_effort": "low", "max_tokens": 32000}` y raccourcit la réflexion et relève la limite.
 Avec ce réglage, Large finit les 13 cas (de 13 à 136 s par courriel), mais lit mal les
 montants : 10 totaux justes sur 14 reçus trouvés, moins que Medium et que Medium avec OCR.

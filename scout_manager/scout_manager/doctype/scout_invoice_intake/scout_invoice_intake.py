@@ -31,6 +31,7 @@ class ScoutInvoiceIntake(Document):
 		last_processed_communication: DF.Link | None
 		missing_fields: DF.SmallText | None
 		original_sender: DF.Data | None
+		photos_before_retake: DF.Int
 		project: DF.Link | None
 		project_to_create: DF.Data | None
 		purchase_invoice: DF.Link | None

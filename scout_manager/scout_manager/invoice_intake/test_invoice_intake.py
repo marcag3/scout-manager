@@ -852,7 +852,8 @@ class TestInvoiceIntake(IntegrationTestCase):
 
 		self.assertEqual(intake.status, "Awaiting Info")
 		self.assertIn("date du reçu de Marché Tradition ne se voit pas", self.sent[0])
-		self.assertIn("écris-la dans ta réponse", self.sent[0])
+		self.assertIn("écris-la simplement dans ta réponse", self.sent[0])
+		self.assertIn("<b>toutes</b> les photos", self.sent[0])
 
 		# An answer without photos is read with the photos already sent.
 		self.receive(intake, "C'était le 6 novembre")
@@ -861,6 +862,106 @@ class TestInvoiceIntake(IntegrationTestCase):
 		self.assertEqual(intake.status, "Created", intake.review_reason or intake.error)
 		self.assertEqual([file.file_name for file in fake.calls[1].files], ["tradition.jpg"])
 		self.assertEqual(str(intake.bill_date), "2026-11-06")
+
+	def three_receipts_one_undated(self):
+		"""An intake with three photos, one receipt each; the second has no date."""
+		intake = frappe.get_doc(
+			{"doctype": DOCTYPE_INVOICE_INTAKE, "sender": SENDER_EMAIL, "subject": "Remboursement"}
+		).insert(ignore_permissions=True)
+		self.receive(intake, "Voici mes reçus", photos=["ct.jpg", "maxi.jpg", "tradition.jpg"])
+		receipts = [
+			self.receipt(supplier_name="Canadian Tire", attachment=1),
+			self.receipt(supplier_name="Maxi", attachment=2, bill_date=None),
+			self.receipt(supplier_name="Marché Tradition", attachment=3),
+		]
+		return intake, self.extraction(receipts=receipts)
+
+	def test_retake_with_fewer_photos_goes_to_treasurer(self):
+		intake, undated = self.three_receipts_one_undated()
+		fake = FakeExtractor(undated, self.extraction(receipts=[self.receipt(supplier_name="Maxi")]))
+		intake = self.process(intake.name, fake)
+		self.assertEqual(intake.status, "Awaiting Info")
+		self.assertEqual(intake.photos_before_retake, 3)
+
+		# Only the photo asked about: the other two receipts would be left out.
+		self.receive(intake, "La voici", photos=["maxi-2.jpg"])
+		intake = self.process(intake.name, fake)
+
+		self.assertEqual(intake.status, "Needs Review")
+		self.assertIn("1 files sent again after the retake request, 3 before", intake.review_reason)
+		self.assertFalse(intake.purchase_invoice)
+
+	def test_answer_with_signature_logo_keeps_the_photos(self):
+		intake, undated = self.three_receipts_one_undated()
+		fake = FakeExtractor(undated, self.extraction(receipts=[self.receipt(attachment=n) for n in (1, 2, 3)]))
+		intake = self.process(intake.name, fake)
+
+		answer = self.receive(intake, "La date est le 3 novembre")
+		frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "logo.png",
+				"attached_to_doctype": "Communication",
+				"attached_to_name": answer.name,
+				"is_private": 1,
+				"content": b"\x89PNG small logo",
+			}
+		).insert(ignore_permissions=True)
+		intake = self.process(intake.name, fake)
+
+		self.assertEqual(intake.status, "Created", intake.review_reason or intake.error)
+		self.assertEqual(
+			[file.file_name for file in fake.calls[1].files], ["ct.jpg", "maxi.jpg", "tradition.jpg"]
+		)
+
+	def test_retake_marks_the_email_read_not_one_received_meanwhile(self):
+		intake, undated = self.three_receipts_one_undated()
+		read_email = processor._latest_received_communication(intake.name)
+
+		def extractor_while_an_email_arrives(*args, **kwargs):
+			self.receive(intake, "Toutes les photos", photos=["ct-2.jpg", "maxi-2.jpg", "tradition-2.jpg"])
+			return undated
+
+		intake = self.process(intake.name, extractor_while_an_email_arrives)
+
+		self.assertEqual(intake.status, "Awaiting Info")
+		self.assertEqual(intake.retake_after, read_email)
+		fake = FakeExtractor(self.extraction(receipts=[self.receipt(attachment=n) for n in (1, 2, 3)]))
+		intake = self.process(intake.name, fake)
+		self.assertEqual(intake.status, "Created", intake.review_reason or intake.error)
+		self.assertEqual(
+			[file.file_name for file in fake.calls[0].files], ["ct-2.jpg", "maxi-2.jpg", "tradition-2.jpg"]
+		)
+
+	def test_more_files_than_read_goes_to_treasurer(self):
+		intake = frappe.get_doc(
+			{"doctype": DOCTYPE_INVOICE_INTAKE, "sender": SENDER_EMAIL, "subject": "Remboursement"}
+		).insert(ignore_permissions=True)
+		self.receive(intake, "Voici", photos=[f"recu-{n}.jpg" for n in range(1, 7)])
+		fake = FakeExtractor(self.extraction())
+		intake = self.process(intake.name, fake)
+
+		self.assertEqual(intake.status, "Needs Review")
+		self.assertIn(f"6 files: only the first {processor.MAX_FILES} were read", intake.review_reason)
+		self.assertEqual(len(fake.calls[0].files), processor.MAX_FILES)
+
+	def test_forced_reprocess_does_not_ask_for_retake(self):
+		intake, undated = self.three_receipts_one_undated()
+		intake.db_set("status", "Needs Review")
+		processor.process_intake(intake.name, force=True, extractor=FakeExtractor(undated))
+		intake = frappe.get_doc(DOCTYPE_INVOICE_INTAKE, intake.name)
+
+		self.assertEqual(intake.status, "Needs Review")
+		self.assertIn("No date on the receipt of Maxi", intake.review_reason)
+		self.assertEqual(self.sent, [])
+
+	def test_pdf_without_date_goes_to_treasurer(self):
+		receipts = [self.receipt(), self.receipt(supplier_name="Maxi", bill_date=None)]
+		intake = self.process(self.make_intake(), FakeExtractor(self.extraction(receipts=receipts)))
+
+		self.assertEqual(intake.status, "Needs Review")
+		self.assertIn("No date on the receipt of Maxi", intake.review_reason)
+		self.assertEqual(self.sent, [])
 
 	def test_retake_without_follow_ups_left_goes_to_treasurer(self):
 		frappe.db.set_single_value(DOCTYPE_INVOICE_INTAKE_SETTINGS, "max_follow_ups", 0)
@@ -998,6 +1099,19 @@ class TestFlowModel(IntegrationTestCase):
 	def test_other_provider_is_rejected(self):
 		with self.assertRaises(extractor.ExtractionError):
 			extractor.resolve_model(make_flow_model("openai/gpt-5"))
+
+	def test_unknown_extra_params_are_refused(self):
+		mistral = make_flow_model("mistral/mistral-small-latest", "k-mistral")
+		frappe.db.set_value("Flow Model", mistral, "extra_params", '{"model": "mistral-large-4"}')
+		frappe.clear_document_cache("Flow Model", mistral)
+		with self.assertRaisesRegex(extractor.ExtractionError, "model are not used"):
+			extractor.resolve_model(mistral)
+
+		claude = make_flow_model("anthropic/claude-haiku-5-5", "k-claude")
+		frappe.db.set_value("Flow Model", claude, "extra_params", '{"effort": "low", "max_tokens": 100}')
+		frappe.clear_document_cache("Flow Model", claude)
+		with self.assertRaisesRegex(extractor.ExtractionError, "max_tokens are not used"):
+			extractor.resolve_model(claude)
 
 	def test_no_model_is_an_extraction_error(self):
 		with self.assertRaises(extractor.ExtractionError):
@@ -1155,6 +1269,7 @@ class TestMistralExtractor(IntegrationTestCase):
 		self.assertNotIn("format", json.dumps(json_schema["schema"]))
 		self.assertEqual(json_schema["schema"]["required"], extractor.EXTRACTION_SCHEMA["required"])
 		self.assertNotIn("reasoning_effort", request)
+		self.assertEqual(request["max_tokens"], extractor.MISTRAL_MAX_TOKENS)
 
 	def test_flow_model_extra_params_are_sent(self):
 		client = self._fake_client("stop", json.dumps(FULL_EXTRACTION))

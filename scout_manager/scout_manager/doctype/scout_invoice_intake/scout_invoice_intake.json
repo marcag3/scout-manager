@@ -14,6 +14,7 @@
   "purchase_invoice",
   "follow_up_count",
   "retake_after",
+  "photos_before_retake",
   "last_processed_communication",
   "review_section",
   "review_reason",
@@ -115,6 +116,13 @@
    "label": "Retake Asked After",
    "read_only": 1,
    "description": "The leader was asked to send the photos again after this email: photos received later replace the earlier ones."
+  },
+  {
+   "fieldname": "photos_before_retake",
+   "fieldtype": "Int",
+   "label": "Photos Before Retake",
+   "read_only": 1,
+   "description": "How many files were read when the photos were asked again: fewer sent back goes to the treasurer."
   },
   {
    "fieldname": "last_processed_communication",
@@ -272,7 +280,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-08 23:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Scout Manager",
  "name": "Scout Invoice Intake",
