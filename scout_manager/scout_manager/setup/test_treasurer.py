@@ -51,8 +51,6 @@ class TestScoutManagerSidebar(IntegrationTestCase):
 	def test_sidebar_icons_exist(self):
 		known = _icon_names()
 		used = {item["icon"] for item in self.fixture["items"] if item.get("icon")}
-		used |= {icon for icon in treasurer.DOCTYPE_ICONS.values()}
-		used |= set(treasurer.SHORTCUT_ICONS.values())
 		used.add(self.fixture["header_icon"])
 
 		self.assertEqual(sorted(used - known), [])
@@ -66,16 +64,25 @@ class TestScoutManagerSidebar(IntegrationTestCase):
 
 		self.assertEqual([link for link, count in links.items() if count > 1], [])
 
-	def test_bank_import_config_sits_in_the_banking_section(self):
-		section = None
-		sections = {}
-		for item in self.fixture["items"]:
-			if item["type"] == "Section Break":
-				section = item["label"]
-			elif item["type"] == "Link" and section:
-				sections.setdefault(section, []).append(item["label"])
+	def test_top_links_and_sections_each_have_their_own_icon(self):
+		# Frappe draws the same "list" icon on every section that sets none.
+		icons = [item.get("icon") for item in self.fixture["items"] if not item.get("child")]
 
-		self.assertIn("Bank Import Config", sections["Banking"])
+		self.assertTrue(all(icons))
+		self.assertEqual([icon for icon, count in Counter(icons).items() if count > 1], [])
+
+	def test_sidebar_labels_are_unique(self):
+		labels = Counter(item["label"] for item in self.fixture["items"])
+
+		self.assertEqual([label for label, count in labels.items() if count > 1], [])
+
+	def test_exported_sidebar_matches_the_navigation(self):
+		fields = ("type", "label", "icon", "link_type", "link_to", "url", "child", "keep_closed")
+
+		def rows(items):
+			return [tuple(item.get(field) or None for field in fields) for item in items]
+
+		self.assertEqual(rows(self.fixture["items"]), rows(treasurer._build_sidebar_items()))
 
 	def test_apps_screen_entry_opens_a_desk_page(self):
 		(entry,) = frappe.get_hooks("add_to_apps_screen", app_name="scout_manager")
@@ -103,7 +110,7 @@ class TestScoutManagerNavigation(IntegrationTestCase):
 		self.assertFalse(os.path.exists(frappe.get_app_path("scout_manager", "workspace_sidebar")))
 
 
-class TestBankingWorkspaceLinks(IntegrationTestCase):
+class TestWorkspaceNavigation(IntegrationTestCase):
 	def setUp(self):
 		if not frappe.db.exists("Workspace", WORKSPACE_SCOUT_TREASURER):
 			self.skipTest("Scout Treasurer workspace is not installed on this site")
@@ -112,56 +119,42 @@ class TestBankingWorkspaceLinks(IntegrationTestCase):
 		return frappe.get_all(
 			"Workspace Link",
 			filters={"parent": WORKSPACE_SCOUT_TREASURER},
-			fields=["idx", "label", "type"],
+			fields=["idx", "label", "type", "link_type", "link_to", "link_count"],
 			order_by="idx asc",
 		)
 
-	def test_ensure_banking_links_is_idempotent(self):
-		treasurer.ensure_banking_workspace_links()
+	def test_sync_is_idempotent(self):
+		treasurer.sync_workspace_navigation()
 		first = self._links()
 
-		treasurer.ensure_banking_workspace_links()
-		treasurer.ensure_banking_workspace_links()
+		treasurer.sync_workspace_navigation()
 
 		self.assertEqual(self._links(), first)
 
-	def test_ensure_banking_links_recovers_from_duplicates(self):
-		treasurer.ensure_banking_workspace_links()
+	def test_sync_drops_stray_links(self):
 		workspace = frappe.get_doc("Workspace", WORKSPACE_SCOUT_TREASURER)
-		stray = next(link for link in workspace.links if link.label == "Bank Import Config").as_dict()
-		stray.pop("name", None)
-		# Strays land after a later section with a colliding idx, as seen on a migrated site.
-		workspace.append("links", {**stray, "idx": 5})
-		workspace.append("links", {**stray, "idx": 5})
+		workspace.append(
+			"links",
+			{"type": "Link", "label": "Stray", "link_type": "DocType", "link_to": "Bank Clearance"},
+		)
 		workspace.save(ignore_permissions=True)
 
-		treasurer.ensure_banking_workspace_links()
+		treasurer.sync_workspace_navigation()
 
-		links = self._links()
-		self.assertEqual([link.label for link in links].count("Bank Import Config"), 1)
-		self.assertEqual(len({link.idx for link in links}), len(links))
+		self.assertNotIn("Stray", [link.label for link in self._links()])
 
-	def test_bank_import_config_follows_the_banking_card_break(self):
-		treasurer.ensure_banking_workspace_links()
+	def test_page_shows_every_shortcut_and_card(self):
+		treasurer.sync_workspace_navigation()
+		content = json.loads(frappe.db.get_value("Workspace", WORKSPACE_SCOUT_TREASURER, "content"))
 
-		labels = [link.label for link in self._links()]
-		banking = labels.index("Banking") if "Banking" in labels else None
-		self.assertIsNotNone(banking)
-		next_break = next(
-			i for i, link in enumerate(self._links()) if i > banking and link.type == "Card Break"
-		)
-		self.assertIn("Bank Import Config", labels[banking:next_break])
+		def shown(block_type, key):
+			return [block["data"][key] for block in content if block["type"] == block_type]
 
-	def test_built_sidebar_items_have_no_duplicates(self):
-		treasurer.ensure_banking_workspace_links()
-		workspace = frappe.get_doc("Workspace", WORKSPACE_SCOUT_TREASURER)
+		self.assertEqual(shown("shortcut", "shortcut_name"), [row["label"] for row in treasurer.SHORTCUTS])
+		self.assertEqual(shown("card", "card_name"), [row["label"] for row in treasurer.SECTIONS])
 
-		items = treasurer._build_sidebar_items(workspace)
+	def test_every_target_exists(self):
+		targets = [link[1:] for section in treasurer.SECTIONS for link in section["links"]]
+		targets += [(row["type"], row["link_to"]) for row in treasurer.SHORTCUTS if row["type"] != "URL"]
 
-		links = Counter(
-			(item["link_type"], item.get("link_to") or item.get("url"))
-			for item in items
-			if item["type"] == "Link"
-		)
-		self.assertEqual([link for link, count in links.items() if count > 1], [])
-		self.assertTrue(all(item.get("icon") or item["child"] for item in items if item["type"] == "Link"))
+		self.assertEqual([target for target in targets if not frappe.db.exists(*target)], [])

@@ -1,7 +1,7 @@
 {
  "app": "scout_manager",
  "charts": [],
- "content": "[{\"id\": \"5cc48d9de1\", \"type\": \"custom_block\", \"data\": {\"custom_block_name\": \"Argent disponible\", \"col\": 12}}, {\"id\": \"95b6688229\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"97f6367c0f\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Treasurer Dashboard\", \"col\": 4}}, {\"id\": \"a1b2c3d4e5\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Banking\", \"col\": 4}}, {\"id\": \"bsi-sc\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Scout Bank Import\", \"col\": 4}}, {\"id\": \"0310ce2794\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"4530ed432e\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Scout Treasurer</b></span>\", \"col\": 12}}, {\"id\": \"d400dac8d6\", \"type\": \"card\", \"data\": {\"card_name\": \"Scouts & Parents\", \"col\": 4}}, {\"id\": \"ddb8e4cc75\", \"type\": \"card\", \"data\": {\"card_name\": \"Fees & Collections\", \"col\": 4}}, {\"id\": \"8c5c851ef5\", \"type\": \"card\", \"data\": {\"card_name\": \"Expenses & Reimbursements\", \"col\": 4}}, {\"id\": \"inv-email\", \"type\": \"card\", \"data\": {\"card_name\": \"Invoices by Email\", \"col\": 4}}, {\"id\": \"068e3cf7d7\", \"type\": \"card\", \"data\": {\"card_name\": \"Payments\", \"col\": 4}}, {\"id\": \"910fe36328\", \"type\": \"card\", \"data\": {\"card_name\": \"Banking\", \"col\": 4}}, {\"id\": \"7bf258930a\", \"type\": \"card\", \"data\": {\"card_name\": \"Journal & Period Close\", \"col\": 4}}, {\"id\": \"7ca42bbd3a\", \"type\": \"card\", \"data\": {\"card_name\": \"Units & Projects\", \"col\": 4}}, {\"id\": \"8ef061d4c6\", \"type\": \"card\", \"data\": {\"card_name\": \"Financial Statements\", \"col\": 4}}, {\"id\": \"9c1f918709\", \"type\": \"card\", \"data\": {\"card_name\": \"Operational Reports\", \"col\": 4}}, {\"id\": \"77b21dc0f5\", \"type\": \"card\", \"data\": {\"card_name\": \"Setup\", \"col\": 4}}]",
+ "content": "[{\"id\": \"funds\", \"type\": \"custom_block\", \"data\": {\"custom_block_name\": \"Argent disponible\", \"col\": 12}}, {\"id\": \"funds-spacer\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"shortcut-1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Dashboard\", \"col\": 3}}, {\"id\": \"shortcut-2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Email Invoices\", \"col\": 3}}, {\"id\": \"shortcut-3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Import Statement\", \"col\": 3}}, {\"id\": \"shortcut-4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Reconcile Bank\", \"col\": 3}}, {\"id\": \"shortcuts-spacer\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"card-1\", \"type\": \"card\", \"data\": {\"card_name\": \"Troop Income\", \"col\": 4}}, {\"id\": \"card-2\", \"type\": \"card\", \"data\": {\"card_name\": \"Troop Expenses\", \"col\": 4}}, {\"id\": \"card-3\", \"type\": \"card\", \"data\": {\"card_name\": \"Treasury\", \"col\": 4}}, {\"id\": \"card-4\", \"type\": \"card\", \"data\": {\"card_name\": \"Units & Projects\", \"col\": 4}}, {\"id\": \"card-5\", \"type\": \"card\", \"data\": {\"card_name\": \"Financial Reports\", \"col\": 4}}, {\"id\": \"card-6\", \"type\": \"card\", \"data\": {\"card_name\": \"Journal & Closing\", \"col\": 4}}, {\"id\": \"card-7\", \"type\": \"card\", \"data\": {\"card_name\": \"Setup\", \"col\": 4}}]",
  "creation": "2026-09-22 22:19:11.218461",
  "custom_blocks": [
   {
@@ -22,8 +22,8 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Scouts & Parents",
-   "link_count": 4,
+   "label": "Troop Income",
+   "link_count": 6,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -31,56 +31,7 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Customer",
-   "link_count": 0,
-   "link_to": "Customer",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Contact",
-   "link_count": 0,
-   "link_to": "Contact",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Address",
-   "link_count": 0,
-   "link_to": "Address",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Supplier",
-   "link_count": 0,
-   "link_to": "Supplier",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Fees & Collections",
-   "link_count": 7,
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Card Break"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Sales Invoice",
+   "label": "Customer Invoices",
    "link_count": 0,
    "link_to": "Sales Invoice",
    "link_type": "DocType",
@@ -90,9 +41,9 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Item",
+   "label": "Customers",
    "link_count": 0,
-   "link_to": "Item",
+   "link_to": "Customer",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
@@ -100,7 +51,17 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Dunning",
+   "label": "Contacts",
+   "link_count": 0,
+   "link_to": "Contact",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Reminders",
    "link_count": 0,
    "link_to": "Dunning",
    "link_type": "DocType",
@@ -110,7 +71,7 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Process Statement Of Accounts",
+   "label": "Account Statements",
    "link_count": 0,
    "link_to": "Process Statement Of Accounts",
    "link_type": "DocType",
@@ -118,10 +79,9 @@
    "type": "Link"
   },
   {
-   "dependencies": "GL Entry",
    "hidden": 0,
    "is_query_report": 1,
-   "label": "Accounts Receivable",
+   "label": "Amounts Receivable",
    "link_count": 0,
    "link_to": "Accounts Receivable",
    "link_type": "Report",
@@ -129,31 +89,9 @@
    "type": "Link"
   },
   {
-   "dependencies": "GL Entry",
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "Customer Credit Balance",
-   "link_count": 0,
-   "link_to": "Customer Credit Balance",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "dependencies": "GL Entry",
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "Customer Ledger Summary",
-   "link_count": 0,
-   "link_to": "Customer Ledger Summary",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Expenses & Reimbursements",
+   "label": "Troop Expenses",
    "link_count": 3,
    "link_type": "DocType",
    "onboard": 0,
@@ -162,7 +100,7 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Purchase Invoice",
+   "label": "Supplier Invoices",
    "link_count": 0,
    "link_to": "Purchase Invoice",
    "link_type": "DocType",
@@ -170,10 +108,19 @@
    "type": "Link"
   },
   {
-   "dependencies": "GL Entry",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Suppliers",
+   "link_count": 0,
+   "link_to": "Supplier",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
    "hidden": 0,
    "is_query_report": 1,
-   "label": "Accounts Payable",
+   "label": "Amounts Payable",
    "link_count": 0,
    "link_to": "Accounts Payable",
    "link_type": "Report",
@@ -181,58 +128,18 @@
    "type": "Link"
   },
   {
-   "dependencies": "GL Entry",
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "Supplier Ledger Summary",
-   "link_count": 0,
-   "link_to": "Supplier Ledger Summary",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Invoices by Email",
-   "link_count": 2,
+   "label": "Treasury",
+   "link_count": 4,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Scout Invoice Intake",
-   "link_count": 0,
-   "link_to": "Scout Invoice Intake",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Scout Invoice Intake Settings",
-   "link_count": 0,
-   "link_to": "Scout Invoice Intake Settings",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
   },
   {
    "hidden": 0,
    "is_query_report": 0,
    "label": "Payments",
-   "link_count": 3,
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Card Break"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Payment Entry",
    "link_count": 0,
    "link_to": "Payment Entry",
    "link_type": "DocType",
@@ -242,97 +149,7 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Payment Reconciliation",
-   "link_count": 0,
-   "link_to": "Payment Reconciliation",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Unreconcile Payment",
-   "link_count": 0,
-   "link_to": "Unreconcile Payment",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Banking",
-   "link_count": 7,
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Card Break"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Bank Reconciliation Tool",
-   "link_count": 0,
-   "link_to": "Bank Reconciliation Tool",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Bank Clearance",
-   "link_count": 0,
-   "link_to": "Bank Clearance",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Process Payment Reconciliation",
-   "link_count": 0,
-   "link_to": "Process Payment Reconciliation",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "dependencies": "Bank Transaction",
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "Bank Reconciliation Statement",
-   "link_count": 0,
-   "link_to": "Bank Reconciliation Statement",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Bank Statement Import",
-   "link_count": 0,
-   "link_to": "Bank Statement Import",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Scout Bank Import",
-   "link_count": 0,
-   "link_to": "Scout Bank Import",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Bank Transaction",
+   "label": "Bank Transactions",
    "link_count": 0,
    "link_to": "Bank Transaction",
    "link_type": "DocType",
@@ -342,29 +159,20 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Journal & Period Close",
-   "link_count": 2,
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Card Break"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Journal Entry",
+   "label": "Match Payments",
    "link_count": 0,
-   "link_to": "Journal Entry",
+   "link_to": "Payment Reconciliation",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
   },
   {
    "hidden": 0,
-   "is_query_report": 0,
-   "label": "Period Closing Voucher",
+   "is_query_report": 1,
+   "label": "Reconciliation Report",
    "link_count": 0,
-   "link_to": "Period Closing Voucher",
-   "link_type": "DocType",
+   "link_to": "Bank Reconciliation Statement",
+   "link_type": "Report",
    "onboard": 0,
    "type": "Link"
   },
@@ -372,25 +180,35 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Units & Projects",
-   "link_count": 4,
+   "link_count": 6,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
   },
   {
    "hidden": 0,
-   "is_query_report": 0,
-   "label": "Cost Center",
+   "is_query_report": 1,
+   "label": "Available Funds",
    "link_count": 0,
-   "link_to": "Cost Center",
-   "link_type": "DocType",
+   "link_to": "Available Funds per Unit",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Project Profitability",
+   "link_count": 0,
+   "link_to": "Project Profitability by Cost Center",
+   "link_type": "Report",
    "onboard": 0,
    "type": "Link"
   },
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Project",
+   "label": "Projects",
    "link_count": 0,
    "link_to": "Project",
    "link_type": "DocType",
@@ -400,7 +218,17 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Budget",
+   "label": "Units",
+   "link_count": 0,
+   "link_to": "Cost Center",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Budgets",
    "link_count": 0,
    "link_to": "Budget",
    "link_type": "DocType",
@@ -408,10 +236,9 @@
    "type": "Link"
   },
   {
-   "dependencies": "GL Entry",
    "hidden": 0,
    "is_query_report": 1,
-   "label": "Budget Variance Report",
+   "label": "Budget Variance",
    "link_count": 0,
    "link_to": "Budget Variance Report",
    "link_type": "Report",
@@ -421,28 +248,16 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Financial Statements",
-   "link_count": 5,
+   "label": "Financial Reports",
+   "link_count": 9,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
   },
   {
-   "dependencies": "GL Entry",
    "hidden": 0,
    "is_query_report": 1,
-   "label": "Trial Balance",
-   "link_count": 0,
-   "link_to": "Trial Balance",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "dependencies": "GL Entry",
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "Profit and Loss Statement",
+   "label": "Profit and Loss",
    "link_count": 0,
    "link_to": "Profit and Loss Statement",
    "link_type": "Report",
@@ -450,7 +265,6 @@
    "type": "Link"
   },
   {
-   "dependencies": "GL Entry",
    "hidden": 0,
    "is_query_report": 1,
    "label": "Balance Sheet",
@@ -461,10 +275,9 @@
    "type": "Link"
   },
   {
-   "dependencies": "GL Entry",
    "hidden": 0,
    "is_query_report": 1,
-   "label": "Balance sheet by cost center",
+   "label": "Balance Sheet by Unit",
    "link_count": 0,
    "link_to": "Balance sheet by cost center",
    "link_type": "Report",
@@ -472,7 +285,6 @@
    "type": "Link"
   },
   {
-   "dependencies": "GL Entry",
    "hidden": 0,
    "is_query_report": 1,
    "label": "Cash Flow",
@@ -484,15 +296,15 @@
   },
   {
    "hidden": 0,
-   "is_query_report": 0,
-   "label": "Operational Reports",
-   "link_count": 3,
-   "link_type": "DocType",
+   "is_query_report": 1,
+   "label": "Trial Balance",
+   "link_count": 0,
+   "link_to": "Trial Balance",
+   "link_type": "Report",
    "onboard": 0,
-   "type": "Card Break"
+   "type": "Link"
   },
   {
-   "dependencies": "GL Entry",
    "hidden": 0,
    "is_query_report": 1,
    "label": "General Ledger",
@@ -503,23 +315,31 @@
    "type": "Link"
   },
   {
-   "dependencies": "GL Entry",
    "hidden": 0,
    "is_query_report": 1,
-   "label": "Project Profitability by Cost Center",
+   "label": "Credit Balances",
    "link_count": 0,
-   "link_to": "Project Profitability by Cost Center",
+   "link_to": "Customer Credit Balance",
    "link_type": "Report",
    "onboard": 0,
    "type": "Link"
   },
   {
-   "dependencies": "GL Entry",
    "hidden": 0,
    "is_query_report": 1,
-   "label": "Available Funds per Unit",
+   "label": "Customer Summary",
    "link_count": 0,
-   "link_to": "Available Funds per Unit",
+   "link_to": "Customer Ledger Summary",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Supplier Summary",
+   "link_count": 0,
+   "link_to": "Supplier Ledger Summary",
    "link_type": "Report",
    "onboard": 0,
    "type": "Link"
@@ -527,8 +347,8 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Setup",
-   "link_count": 6,
+   "label": "Journal & Closing",
+   "link_count": 3,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -536,7 +356,46 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Account",
+   "label": "Journal Entries",
+   "link_count": 0,
+   "link_to": "Journal Entry",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Undo Matching",
+   "link_count": 0,
+   "link_to": "Unreconcile Payment",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Period Closing",
+   "link_count": 0,
+   "link_to": "Period Closing Voucher",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Setup",
+   "link_count": 8,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Chart of Accounts",
    "link_count": 0,
    "link_to": "Account",
    "link_type": "DocType",
@@ -546,7 +405,7 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Bank",
+   "label": "Banks",
    "link_count": 0,
    "link_to": "Bank",
    "link_type": "DocType",
@@ -556,7 +415,7 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Bank Account",
+   "label": "Bank Accounts",
    "link_count": 0,
    "link_to": "Bank Account",
    "link_type": "DocType",
@@ -566,7 +425,7 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Fiscal Year",
+   "label": "Fiscal Years",
    "link_count": 0,
    "link_to": "Fiscal Year",
    "link_type": "DocType",
@@ -576,7 +435,17 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Accounts Settings",
+   "label": "Items",
+   "link_count": 0,
+   "link_to": "Item",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Accounting Settings",
    "link_count": 0,
    "link_to": "Accounts Settings",
    "link_type": "DocType",
@@ -586,15 +455,25 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "GL Entry",
+   "label": "Bank Import Settings",
    "link_count": 0,
-   "link_to": "GL Entry",
+   "link_to": "Bank Import Config",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Email Invoice Settings",
+   "link_count": 0,
+   "link_to": "Scout Invoice Intake Settings",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
   }
  ],
- "modified": "2026-11-29 13:00:00.000000",
+ "modified": "2026-12-10 04:51:53.397543",
  "modified_by": "Administrator",
  "module": "Scout Manager",
  "name": "Scout Treasurer",
@@ -610,23 +489,30 @@
   {
    "color": "Blue",
    "doc_view": "",
-   "label": "Treasurer Dashboard",
+   "label": "Dashboard",
    "link_to": "Scout Treasurer",
    "type": "Dashboard"
   },
   {
-   "color": "Green",
+   "color": "Orange",
    "doc_view": "",
-   "label": "Banking",
-   "type": "URL",
-   "url": "/banking"
+   "label": "Email Invoices",
+   "link_to": "Scout Invoice Intake",
+   "type": "DocType"
   },
   {
    "color": "Grey",
    "doc_view": "",
-   "label": "Scout Bank Import",
+   "label": "Import Statement",
    "link_to": "Scout Bank Import",
    "type": "DocType"
+  },
+  {
+   "color": "Green",
+   "doc_view": "",
+   "label": "Reconcile Bank",
+   "type": "URL",
+   "url": "/banking"
   }
  ],
  "title": "Scout Treasurer",
