@@ -128,6 +128,13 @@ DOCTYPE_PERMISSIONS = {
 	"Fiscal Year": {"read": 1, "write": 1, "create": 1},
 	"Accounts Settings": {"read": 1, "write": 1},
 	"GL Entry": {"read": 1, "export": 1, "report": 1},
+	# Reference records that ERPNext's forms, reports and banking page read on the user's behalf.
+	"Company": {"read": 1},
+	"Currency": {"read": 1},
+	"Buying Settings": {"read": 1},
+	"Accounting Dimension": {"read": 1},
+	"Party Type": {"read": 1},
+	"Bank Account Balance": {"read": 1},
 	"Dashboard": {"read": 1},
 	"Dashboard Chart": {"read": 1},
 	"Number Card": {"read": 1},

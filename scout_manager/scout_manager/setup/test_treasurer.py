@@ -158,3 +158,48 @@ class TestWorkspaceNavigation(IntegrationTestCase):
 		targets += [(row["type"], row["link_to"]) for row in treasurer.SHORTCUTS if row["type"] != "URL"]
 
 		self.assertEqual([target for target in targets if not frappe.db.exists(*target)], [])
+
+
+class TestTreasurerPermissions(IntegrationTestCase):
+	REFERENCE_DOCTYPES = (
+		"Company",
+		"Currency",
+		"Buying Settings",
+		"Accounting Dimension",
+		"Party Type",
+		"Bank Account Balance",
+	)
+
+	@classmethod
+	def setUpClass(cls):
+		# after_migrate grants the permissions checked here.
+		super().setUpClass()
+		cls.user = frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": "treasurer-only@example.com",
+				"first_name": "Treasurer Only",
+				"send_welcome_email": 0,
+				"roles": [{"role": treasurer.ROLE}],
+			}
+		).insert(ignore_permissions=True)
+
+	def test_treasurer_reads_reference_records_without_changing_them(self):
+		for doctype in self.REFERENCE_DOCTYPES:
+			with self.subTest(doctype=doctype):
+				self.assertTrue(frappe.has_permission(doctype, "read", user=self.user.name))
+				for action in ("write", "create", "delete"):
+					self.assertFalse(frappe.has_permission(doctype, action, user=self.user.name))
+
+	def test_treasurer_opens_every_sidebar_doctype(self):
+		# These settings stay with the accounts managers.
+		restricted = {"Scout Invoice Intake Settings"}
+		linked = {
+			item["link_to"]
+			for item in treasurer._build_sidebar_items()
+			if item.get("link_type") == "DocType" and item["type"] == "Link"
+		}
+
+		denied = {name for name in linked if not frappe.has_permission(name, "read", user=self.user.name)}
+
+		self.assertEqual(denied, restricted)
